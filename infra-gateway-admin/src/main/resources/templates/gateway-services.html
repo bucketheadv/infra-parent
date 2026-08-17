@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{gateway-layout :: layout('后端服务', 'services', ~{::main})}">
+<head></head>
+<body>
+<main class="main-content" th:fragment="main">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">服务目录</p>
+            <h1>后端服务</h1>
+            <p class="subtitle">一个服务可配置多条路由规则，各规则可使用不同的处理方式。</p>
+        </div>
+        <a class="primary-button" th:href="@{/services/edit}">新建服务</a>
+    </header>
+    <section class="panel" aria-labelledby="services-heading">
+        <div class="panel-header"><div><h2 id="services-heading">服务列表</h2><p id="service-count-label">正在加载</p></div></div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>服务</th><th>目标地址</th><th>路由规则</th><th class="actions-heading">操作</th></tr></thead>
+                <tbody id="services-body"></tbody>
+            </table>
+            <div class="empty-state" id="services-empty" hidden>暂无服务，请先新建服务。</div>
+        </div>
+    </section>
+</main>
+</body>
+</html>

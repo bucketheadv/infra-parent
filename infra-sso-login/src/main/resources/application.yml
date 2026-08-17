@@ -8,6 +8,14 @@ server:
         name: INFRA_SSO_LOGIN_SESSION
 
 spring:
+  thymeleaf:
+    cache: false
+  web:
+    resources:
+      cache:
+        period: 0
+        cachecontrol:
+          no-store: true
   session:
     # 服务端登录会话存入 MySQL，3 天无访问后过期；应用重启不会清空仍有效的会话。
     timeout: 3d

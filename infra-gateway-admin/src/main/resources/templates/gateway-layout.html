@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:fragment="layout(title, active, content)">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Infra Gateway 网关路由管理后台">
+    <title th:text="${title} + ' · Infra Gateway'">Infra Gateway</title>
+    <link rel="icon" type="image/svg+xml" th:href="@{/gateway-admin/favicon.svg(v=1)}" href="/gateway-admin/favicon.svg?v=1">
+    <link rel="stylesheet" th:href="@{/gateway-admin/dashboard.css(v=${#dates.createNow().time})}">
+</head>
+<body th:attr="data-page=${active}">
+<div class="app-shell">
+    <aside class="sidebar">
+        <a class="brand" th:href="@{/}" aria-label="Infra Gateway 首页">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>Infra Gateway</span>
+        </a>
+        <nav class="navigation" aria-label="主导航">
+            <a class="nav-item" th:href="@{/services}" th:classappend="${active == 'services'} ? 'active'">后端服务</a>
+            <a class="nav-item" th:href="@{/}" th:classappend="${active == 'routes'} ? 'active'">路由规则</a>
+        </nav>
+        <div class="sidebar-footer">
+            <span class="live-dot"></span>
+            <span th:text="${gatewayBaseUrl}">127.0.0.1:8080</span>
+        </div>
+    </aside>
+
+    <main class="main-content" th:replace="${content}"></main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" popover="manual"></div>
+<dialog class="gateway-confirm-dialog" id="gateway-confirm-dialog" aria-labelledby="gateway-confirm-title" aria-describedby="gateway-confirm-message">
+    <div class="confirm-dialog-head">
+        <span class="confirm-danger-icon" aria-hidden="true">!</span>
+        <div>
+            <p class="confirm-kicker">危险操作</p>
+            <h2 id="gateway-confirm-title">确认删除？</h2>
+        </div>
+    </div>
+    <p class="confirm-dialog-message" id="gateway-confirm-message">此操作不可恢复。</p>
+    <div class="confirm-dialog-actions">
+        <button class="secondary-button" id="gateway-confirm-cancel" type="button">取消</button>
+        <button class="confirm-danger-button" id="gateway-confirm-approve" type="button">确认删除</button>
+    </div>
+</dialog>
+<script th:src="@{/gateway-admin/dashboard.js(v=${#dates.createNow().time})}"></script>
+</body>
+</html>

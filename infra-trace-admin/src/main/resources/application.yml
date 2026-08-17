@@ -7,6 +7,8 @@ spring:
     resources:
       cache:
         period: 0
+        cachecontrol:
+          no-store: true
 
 server:
   port: ${TRACE_ADMIN_PORT:18090}

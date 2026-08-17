@@ -32,6 +32,8 @@
         <module>infra-sso-login</module>
         <module>infra-activity</module>
         <module>infra-rocketmq-admin</module>
+        <module>infra-gateway</module>
+        <module>infra-gateway-admin</module>
     </modules>
     <properties>
         <infra.kotlin.version>${kotlin.version}</infra.kotlin.version>

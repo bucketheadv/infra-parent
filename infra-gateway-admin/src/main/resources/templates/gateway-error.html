@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{gateway-layout :: layout('出错了', 'routes', ~{::main})}">
+<head></head>
+<body>
+<main class="main-content" th:fragment="main">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">网关管理</p>
+            <h1>出错了</h1>
+            <p class="subtitle" th:text="${errorMessage}">页面加载异常</p>
+        </div>
+        <a class="secondary-button" th:href="@{/}">返回列表</a>
+    </header>
+</main>
+</body>
+</html>

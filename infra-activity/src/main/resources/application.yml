@@ -10,6 +10,14 @@ server:
         name: INFRA_ACTIVITY_SESSION
 
 spring:
+  thymeleaf:
+    cache: false
+  web:
+    resources:
+      cache:
+        period: 0
+        cachecontrol:
+          no-store: true
   task:
     scheduling:
       pool:

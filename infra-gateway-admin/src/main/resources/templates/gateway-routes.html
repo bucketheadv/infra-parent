@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{gateway-layout :: layout('路由管理', 'routes', ~{::main})}">
+<head></head>
+<body>
+<main class="main-content" th:fragment="main">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">路由规则</p>
+            <h1>路由规则</h1>
+            <p class="subtitle">为后端服务配置不同的请求匹配条件与处理方式</p>
+        </div>
+        <a class="primary-button" th:href="@{/routes/edit}">新建路由</a>
+    </header>
+
+    <section class="panel" aria-labelledby="routes-heading">
+        <div class="panel-header">
+            <div>
+                <h2 id="routes-heading">全部规则</h2>
+                <p id="route-count-label">正在加载</p>
+            </div>
+            <div class="toolbar">
+                <label class="search-field"><span class="sr-only">搜索路由</span><input id="route-search" type="search" placeholder="搜索服务或路由 ID"></label>
+                <button class="icon-button" type="button" id="refresh-button" title="刷新" aria-label="刷新">↻</button>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>后端服务</th><th>路由 ID</th><th>目标地址</th><th>优先级</th><th>状态</th><th class="actions-heading">操作</th></tr></thead>
+                <tbody id="routes-body"></tbody>
+            </table>
+            <div class="empty-state" id="routes-empty" hidden>暂无路由</div>
+        </div>
+    </section>
+</main>
+</body>
+</html>

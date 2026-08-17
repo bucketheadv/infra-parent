@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{gateway-layout :: layout('路由编辑', 'routes', ~{::main})}">
+<head></head>
+<body>
+<main class="main-content" th:fragment="main">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">路由规则</p>
+            <h1 th:text="${route.id == null} ? '新建路由' : '编辑路由'">路由编辑</h1>
+            <p class="subtitle">选择后端服务后，为该服务配置独立的匹配条件与处理方式</p>
+        </div>
+        <a class="secondary-button" th:href="@{/}">返回列表</a>
+    </header>
+
+    <section class="panel" aria-labelledby="route-form-heading">
+        <div class="panel-header"><div><h2 id="route-form-heading">路由配置</h2></div></div>
+        <form id="route-form" class="route-form">
+            <input type="hidden" id="route-id" th:value="${route.id}">
+
+            <div class="form-grid">
+                <label>所属后端服务<select id="route-service-id" required data-selected-service-id="" th:attr="data-selected-service-id=${route.serviceId}"><option value="">正在加载服务…</option></select><small class="field-hint" id="route-service-uri"></small></label>
+                <label>路由 ID<input id="route-route-id" name="routeId" type="text" required maxlength="128" th:value="${route.routeId}" placeholder="例如：order-public-api"></label>
+                <label>优先级<input id="route-order" name="order" type="number" min="-2147483648" max="2147483647" th:value="${route.order}" placeholder="0"></label>
+                <label class="switch-label"><span>启用状态</span><span class="switch"><input id="route-enabled" name="enabled" type="checkbox" th:checked="${route.enabled}"><i></i></span></label>
+            </div>
+
+            <section class="rule-section" aria-labelledby="predicate-rules-heading">
+                <div class="rule-section-header">
+                    <div>
+                        <h3 id="predicate-rules-heading">匹配条件</h3>
+                        <p>所有条件同时满足才会命中路由。通常至少添加一条“请求路径”。</p>
+                    </div>
+                    <button class="secondary-button compact-button" type="button" data-add-rule="predicate">添加条件</button>
+                </div>
+                <div id="predicate-rule-list" class="rule-list" aria-live="polite"></div>
+            </section>
+
+            <section class="rule-section" aria-labelledby="filter-rules-heading">
+                <div class="rule-section-header">
+                    <div>
+                        <h3 id="filter-rules-heading">请求处理</h3>
+                        <p>命中路由后按顺序执行，例如去除前缀、重写路径或补充请求头。</p>
+                    </div>
+                    <button class="secondary-button compact-button" type="button" data-add-rule="filter">添加处理规则</button>
+                </div>
+                <div id="filter-rule-list" class="rule-list" aria-live="polite"></div>
+            </section>
+
+            <p class="form-error" id="form-error" role="alert"></p>
+            <div class="form-actions">
+                <button class="secondary-button" type="button" id="route-cancel">取消</button>
+                <button class="primary-button" type="submit" id="route-submit">保存路由</button>
+            </div>
+        </form>
+    </section>
+    <script th:inline="javascript">
+        window.gatewayRouteRules = {
+            predicates: /*[[${route.predicateRules}]]*/ [],
+            filters: /*[[${route.filterRules}]]*/ []
+        };
+    </script>
+</main>
+</body>
+</html>
