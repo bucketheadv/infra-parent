@@ -5,7 +5,7 @@
     <parent>
         <groupId>io.infra.structure</groupId>
         <artifactId>infra-parent</artifactId>
-        <version>0.9.6-RELEASE</version>
+        <version>0.13.0-RELEASE</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>infra-trace</artifactId>
@@ -34,7 +34,7 @@
             <artifactId>reactor-core</artifactId>
             <scope>provided</scope>
         </dependency>
-        <!-- Ktor 客户端链路传播插件，仅编译期需要（版本由 infra-pom 管理） -->
+        <!-- Ktor 客户端链路传播插件，仅编译期需要（版本由 infra-parent 管理） -->
         <dependency>
             <groupId>io.ktor</groupId>
             <artifactId>ktor-client-core</artifactId>
@@ -43,8 +43,7 @@
         <!-- OkHttp 客户端链路传播拦截器，仅编译期需要；引用方使用 OkHttp 时自行生效 -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp</artifactId>
-            <version>4.12.0</version>
+            <artifactId>okhttp-jvm</artifactId>
             <scope>provided</scope>
         </dependency>
         <!-- Logback 日志框架，MemoryLogAppender 需要；运行时由引用方提供 -->
@@ -52,11 +51,6 @@
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
             <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 

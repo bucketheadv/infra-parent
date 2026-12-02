@@ -5,6 +5,9 @@
 # 只发布被其他业务模块引用的库模块，避免测试模块被部署到 JitPack 仓库。
 jdk:
   - openjdk21
+before_install:
+  - sdk install maven
+  - mvn -v
 
 install:
-  - mvn install -DskipTests -pl '!infra-schedule-executor-sample,!infra-trace-service-a,!infra-trace-service-b,!infra-trace-admin,!infra-schedule-admin,!infra-rocketmq-admin,!infra-sso-login,!infra-activity'
+  - mvn install -DskipTests -pl '!infra-schedule-executor-sample,!infra-trace-service-a,!infra-trace-service-b,!infra-trace-admin,!infra-schedule-admin,!infra-rocketmq-admin,!infra-sso-login,!infra-activity,!infra-gateway-admin'

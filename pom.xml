@@ -3,15 +3,17 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>com.github.bucketheadv</groupId>
-        <artifactId>infra-pom</artifactId>
-        <version>0.12.0-RELEASE</version>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
     <groupId>io.infra.structure</groupId>
     <artifactId>infra-parent</artifactId>
     <packaging>pom</packaging>
-    <version>0.12.0-RELEASE</version>
+    <!-- 发布规范：升级本版本号时，必须同步更新 <infra.parent.version> 属性，二者保持一致；
+         infra-parent 各模块版本均由该属性统一管理，只改其一会导致下游模块解析到旧版本。 -->
+    <version>0.13.0-RELEASE</version>
     <modules>
         <module>infra-db</module>
         <module>infra-redis</module>
@@ -36,21 +38,436 @@
         <module>infra-gateway-admin</module>
     </modules>
     <properties>
+        <infra.parent.version>0.13.0-RELEASE</infra.parent.version>
+        <java.version>21</java.version>
+        <spring.boot.version>4.2.0</spring.boot.version>
+        <tomcat.version>11.0.29</tomcat.version>
+        <spring-cloud.version>2026.0.0</spring-cloud.version>
+        <guava.version>33.8.0-jre</guava.version>
+        <common.collections.version>4.5.0</common.collections.version>
+        <commons.lang3.version>3.20.0</commons.lang3.version>
+        <mybatis.version>4.1.0</mybatis.version>
+        <mybatis.flex.version>1.11.8</mybatis.flex.version>
+        <mybaits.flex.kotlin.version>1.1.3</mybaits.flex.kotlin.version>
+        <joda.version>2.14.3</joda.version>
+        <xxl.job.version>3.4.2</xxl.job.version>
+        <rocketmq.version>5.5.0</rocketmq.version>
+        <rocketmq.spring.version>2.3.6</rocketmq.spring.version>
+        <swagger.version>3.1.0</swagger.version>
+        <springdoc.kotlin.version>1.8.0</springdoc.kotlin.version>
+        <kotlin.version>2.3.21</kotlin.version>
         <infra.kotlin.version>${kotlin.version}</infra.kotlin.version>
-        <!-- 与 spring-boot-starter-test 传递的 byte-buddy-agent 保持一致，用于 surefire 显式挂载 agent -->
-        <byte-buddy.version>1.17.8</byte-buddy.version>
+        <fastjson2.version>2.0.64</fastjson2.version>
+        <jackson.kotlin.version>2.21.8</jackson.kotlin.version>
+        <ktor.version>3.6.2</ktor.version>
+        <poi.version>6.0.0</poi.version>
+        <commons-codec.version>1.23.0</commons-codec.version>
+        <okhttp.version>5.5.1</okhttp.version>
+        <jjwt.version>0.13.0</jjwt.version>
+        <jansi.version>2.4.3</jansi.version>
+        <lombok.version>1.18.46</lombok.version>
+        <!-- 与 mockito-core 传递的 byte-buddy-agent 保持一致，用于 surefire 显式挂载 agent -->
+        <byte-buddy.version>1.18.17</byte-buddy.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter</artifactId>
+                <version>${spring.boot.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-web</artifactId>
+                <version>${spring.boot.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-core</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-db</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-redis</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-job</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-logging</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-doc</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-script</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-rocketmq</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-schedule</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-trace</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-sso</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-activity</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.infra.structure</groupId>
+                <artifactId>infra-gateway</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-core</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-db</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-redis</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-job</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-logging</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-doc</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-script</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-rocketmq</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-schedule</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-trace</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-sso</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-activity</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.bucketheadv.infra-parent</groupId>
+                <artifactId>infra-gateway</artifactId>
+                <version>${infra.parent.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>${guava.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-collections4</artifactId>
+                <version>${common.collections.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${commons.lang3.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.mybatis.spring.boot</groupId>
+                <artifactId>mybatis-spring-boot-starter</artifactId>
+                <version>${mybatis.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.mybatis-flex</groupId>
+                <artifactId>mybatis-flex-dependencies</artifactId>
+                <version>${mybatis.flex.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.mybatis-flex</groupId>
+                <artifactId>mybatis-flex-kotlin-extensions</artifactId>
+                <version>${mybaits.flex.kotlin.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>org.jetbrains.dokka</groupId>
+                        <artifactId>dokka-gradle-plugin</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <dependency>
+                <groupId>com.mybatis-flex</groupId>
+                <artifactId>mybatis-flex-spring-boot4-starter</artifactId>
+                <version>${mybatis.flex.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>joda-time</groupId>
+                <artifactId>joda-time</artifactId>
+                <version>${joda.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.xuxueli</groupId>
+                <artifactId>xxl-job-core</artifactId>
+                <version>${xxl.job.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi-ooxml</artifactId>
+                <version>${poi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-codec</groupId>
+                <artifactId>commons-codec</artifactId>
+                <version>${commons-codec.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp-jvm</artifactId>
+                <version>${okhttp.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.fusesource.jansi</groupId>
+                <artifactId>jansi</artifactId>
+                <version>${jansi.version}</version>
+            </dependency>
+
+            <!-- JWT -->
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.apache.rocketmq</groupId>
+                <artifactId>rocketmq-client</artifactId>
+                <version>${rocketmq.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.rocketmq</groupId>
+                <artifactId>rocketmq-spring-boot</artifactId>
+                <version>${rocketmq.spring.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${swagger.version}</version>
+            </dependency>
+            <!-- 解决kotlin下 @Schema 注解不生效问题 -->
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-kotlin</artifactId>
+                <version>${springdoc.kotlin.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.alibaba.fastjson2</groupId>
+                <artifactId>fastjson2</artifactId>
+                <version>${fastjson2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-stdlib</artifactId>
+                <version>${kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-plugin</artifactId>
+                <version>${kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-compiler-embeddable</artifactId>
+                <version>${kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-allopen</artifactId>
+                <version>${kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fasterxml.jackson.module</groupId>
+                <artifactId>jackson-module-kotlin</artifactId>
+                <version>${jackson.kotlin.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-core</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-core-jvm</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-cio</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-cio-jvm</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-content-negotiation</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-client-content-negotiation-jvm</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-serialization-jackson</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-serialization-jackson-jvm</artifactId>
+                <version>${ktor.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.intellij</groupId>
+                <artifactId>annotations</artifactId>
+                <version>12.0</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <repositories>
         <repository>
-            <id>jitpack</id>
+            <id>jitpack.io</id>
             <url>https://jitpack.io</url>
+        </repository>
+        <repository>
+            <id>mvn-repository</id>
+            <url>https://mvnrepository.com/artifact</url>
+        </repository>
+        <repository>
+            <id>spring-milestones</id>
+            <name>Spring Milestones</name>
+            <url>https://repo.spring.io/milestone</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+        <repository>
+            <id>spring-snapshots</id>
+            <name>Spring Snapshots</name>
+            <url>https://repo.spring.io/snapshot</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
         </repository>
         <repository>
             <id>ktor</id>
             <url>https://maven.pkg.jetbrains.space/public/p/ktor/eap</url>
         </repository>
     </repositories>
+    <pluginRepositories>
+        <pluginRepository>
+            <id>spring-milestones</id>
+            <name>Spring Milestones</name>
+            <url>https://repo.spring.io/milestone</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </pluginRepository>
+        <pluginRepository>
+            <id>spring-snapshots</id>
+            <name>Spring Snapshots</name>
+            <url>https://repo.spring.io/snapshot</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
+        </pluginRepository>
+    </pluginRepositories>
 
     <dependencies>
         <dependency>
