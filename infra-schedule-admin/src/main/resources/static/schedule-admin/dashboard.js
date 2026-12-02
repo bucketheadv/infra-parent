@@ -19,6 +19,8 @@
     const page = document.body.dataset.page || "jobs";
     const toast = document.querySelector("#toast");
     const confirmDialog = document.querySelector("#confirm-dialog");
+    const csrfToken = document.querySelector('meta[name="_csrf"]')?.content;
+    const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.content;
     /** 与调度中心 heartbeatTimeoutMillis 默认值对齐。 */
     const HEARTBEAT_TIMEOUT_MS = 30_000;
     let toastTimer;
@@ -36,6 +38,9 @@
         const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
         if (adminAuthEnabled && adminAccessToken) {
             headers["X-Infra-Schedule-Admin-Token"] = adminAccessToken;
+        }
+        if (csrfToken && csrfHeader && !["GET", "HEAD", "OPTIONS"].includes((options.method || "GET").toUpperCase())) {
+            headers[csrfHeader] = csrfToken;
         }
         const response = await fetch(`${SchedulePaths.apiRoot}${path}`, {
             headers,

@@ -9,10 +9,16 @@
 
     function api(path, options) {
         const opts = options || {};
+        const method = opts.method || "GET";
         const request = {
-            method: opts.method || "GET",
+            method: method,
             headers: Object.assign({ "Content-Type": "application/json" }, opts.headers || {})
         };
+        const csrfToken = document.querySelector('meta[name="_csrf"]')?.content;
+        const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.content;
+        if (csrfToken && csrfHeader && !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
+            request.headers[csrfHeader] = csrfToken;
+        }
         if (opts.body !== undefined) {
             request.body = JSON.stringify(opts.body);
         }

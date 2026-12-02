@@ -5,6 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Infra Gateway 网关路由管理后台">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
     <title th:text="${title} + ' · Infra Gateway'">Infra Gateway</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/gateway-admin/favicon.svg(v=1)}" href="/gateway-admin/favicon.svg?v=1">
     <link rel="stylesheet" th:href="@{/gateway-admin/dashboard.css(v=${#dates.createNow().time})}">

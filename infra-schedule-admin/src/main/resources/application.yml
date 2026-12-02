@@ -9,6 +9,19 @@ spring:
         period: 0
         cachecontrol:
           no-store: true
+  security:
+    oauth2:
+      client:
+        registration:
+          infra-schedule-admin:
+            client-id: infra-schedule-admin
+            client-secret: ${INFRA_SCHEDULE_ADMIN_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: [openid, profile, email]
+        provider:
+          infra-schedule-admin:
+            issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
   datasource:
     url: ${SCHEDULE_DB_URL:jdbc:mysql://127.0.0.1:3306/infra_schedule?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai}
     username: ${SCHEDULE_DB_USERNAME:root}
@@ -17,8 +30,38 @@ spring:
 # 8080 常被其他本地服务占用，调度管理后台固定使用独立端口。
 server:
   port: ${SCHEDULE_ADMIN_PORT:18080}
+  servlet:
+    session:
+      timeout: 3d
+      cookie:
+        name: INFRA_SCHEDULE_ADMIN_SESSION
+        max-age: 3d
 
 infra:
+  sso:
+    enabled: true
+    issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
+    audience: infra-schedule-admin
+    permit-all:
+      - /error
+      - /actuator/health
+      # 执行器心跳、下线及日志回写来自业务节点，由 X-Infra-Schedule-Token 保护，不走浏览器登录。
+      - /infra/schedule/executors/heartbeat
+      - /infra/schedule/executors/offline
+      - /infra/schedule/logs/*/handle-log
+      - /infra/schedule/logs/*/started
+      - /infra/schedule/logs/*/finish
+    csrf-ignored:
+      - /infra/schedule/executors/heartbeat
+      - /infra/schedule/executors/offline
+      - /infra/schedule/logs/*/handle-log
+      - /infra/schedule/logs/*/started
+      - /infra/schedule/logs/*/finish
+    client:
+      enabled: true
+      registration-id: infra-schedule-admin
+      pkce-enabled: true
+      post-logout-redirect-uri: "{baseUrl}/"
   schedule:
     enabled: true
     scheduler-id: ${SCHEDULE_SCHEDULER_ID:infra-schedule-admin-1}

@@ -8,10 +8,15 @@
         return document.body.dataset.page || "";
     }
 
-    function adminHeaders(extra) {
+    function adminHeaders(extra, method) {
         const headers = Object.assign({ "Content-Type": "application/json" }, extra || {});
         if (document.body.dataset.adminAuthEnabled === "true" && document.body.dataset.adminAccessToken) {
             headers[tokenHeader] = document.body.dataset.adminAccessToken;
+        }
+        const csrfToken = document.querySelector('meta[name="_csrf"]')?.content;
+        const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.content;
+        if (csrfToken && csrfHeader && !["GET", "HEAD", "OPTIONS"].includes((method || "GET").toUpperCase())) {
+            headers[csrfHeader] = csrfToken;
         }
         return headers;
     }
@@ -20,7 +25,7 @@
         const opts = options || {};
         const request = {
             method: opts.method || "GET",
-            headers: adminHeaders(opts.headers)
+            headers: adminHeaders(opts.headers, opts.method || "GET")
         };
         if (opts.body !== undefined) {
             request.body = JSON.stringify(opts.body);

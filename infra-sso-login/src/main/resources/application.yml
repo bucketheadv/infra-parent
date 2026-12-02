@@ -45,3 +45,39 @@ infra:
             - profile
             - email
           require-proof-key: true
+        infra-schedule-admin:
+          client-id: infra-schedule-admin
+          client-secret: ${INFRA_SCHEDULE_ADMIN_CLIENT_SECRET}
+          redirect-uris:
+            - ${INFRA_SCHEDULE_ADMIN_REDIRECT_URI:http://localhost:18080/login/oauth2/code/infra-schedule-admin}
+          post-logout-redirect-uris:
+            - ${INFRA_SCHEDULE_ADMIN_POST_LOGOUT_REDIRECT_URI:http://localhost:18080/}
+          scopes: [openid, profile, email]
+          require-proof-key: true
+        infra-rocketmq-admin:
+          client-id: infra-rocketmq-admin
+          client-secret: ${INFRA_ROCKETMQ_ADMIN_CLIENT_SECRET}
+          redirect-uris:
+            - ${INFRA_ROCKETMQ_ADMIN_REDIRECT_URI:http://localhost:18082/login/oauth2/code/infra-rocketmq-admin}
+          post-logout-redirect-uris:
+            - ${INFRA_ROCKETMQ_ADMIN_POST_LOGOUT_REDIRECT_URI:http://localhost:18082/}
+          scopes: [openid, profile, email]
+          require-proof-key: true
+        infra-gateway-admin:
+          client-id: infra-gateway-admin
+          client-secret: ${INFRA_GATEWAY_ADMIN_CLIENT_SECRET}
+          redirect-uris:
+            - ${INFRA_GATEWAY_ADMIN_REDIRECT_URI:http://localhost:18083/login/oauth2/code/infra-gateway-admin}
+          post-logout-redirect-uris:
+            - ${INFRA_GATEWAY_ADMIN_POST_LOGOUT_REDIRECT_URI:http://localhost:18083/}
+          scopes: [openid, profile, email]
+          require-proof-key: true
+        infra-trace-admin:
+          client-id: infra-trace-admin
+          client-secret: ${INFRA_TRACE_ADMIN_CLIENT_SECRET}
+          redirect-uris:
+            - ${INFRA_TRACE_ADMIN_REDIRECT_URI:http://localhost:18090/login/oauth2/code/infra-trace-admin}
+          post-logout-redirect-uris:
+            - ${INFRA_TRACE_ADMIN_POST_LOGOUT_REDIRECT_URI:http://localhost:18090/}
+          scopes: [openid, profile, email]
+          require-proof-key: true

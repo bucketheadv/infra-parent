@@ -31,6 +31,16 @@ infra.sso.permit-all[1]=/actuator/health
 infra.sso.permit-all[2]=/api/public/**
 ```
 
+浏览器 Client 模式保留 CSRF 防护。仅有机器对机器回调等确实无法携带页面 CSRF Token 的端点，
+才可单独加入 `infra.sso.csrf-ignored`；不要将管理 API 加入该列表：
+
+```yaml
+infra:
+  sso:
+    csrf-ignored:
+      - /api/telemetry/ingest
+```
+
 若身份提供商没有 OIDC discovery endpoint，可改配其公开 JWK Set：
 
 ```properties

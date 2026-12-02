@@ -201,7 +201,10 @@ class InfraSsoAutoConfiguration {
             authorize.anyRequest().authenticated()
         }
             // 会话过期后的旧退出表单不放行，只返回固定站内地址，避免将用户看到的 403 页面留在浏览器中。
-            .csrf { csrf -> csrf.withObjectPostProcessor(logoutCsrfAccessDeniedPostProcessor("/")) }
+            .csrf { csrf ->
+                properties.csrfIgnored.forEach { pattern -> csrf.ignoringRequestMatchers(pattern) }
+                csrf.withObjectPostProcessor(logoutCsrfAccessDeniedPostProcessor("/"))
+            }
             // SavedRequest 与 OAuth2 state 都保存在业务系统自己的会话中，不能与登录中心共用 Cookie。
             .requestCache { cache -> cache.requestCache(requestCache) }
             .exceptionHandling { exceptions ->

@@ -9,6 +9,19 @@ spring:
         period: 0
         cachecontrol:
           no-store: true
+  security:
+    oauth2:
+      client:
+        registration:
+          infra-gateway-admin:
+            client-id: infra-gateway-admin
+            client-secret: ${INFRA_GATEWAY_ADMIN_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: [openid, profile, email]
+        provider:
+          infra-gateway-admin:
+            issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
   jackson:
     # 全局 Mapper 读取此配置，将接口字段序列化为 snake_case。
     property-naming-strategy: SNAKE_CASE
@@ -24,8 +37,26 @@ spring:
 # 默认 18083 与 RocketMQ 管理后台（18082）错开，避免本地端口冲突。
 server:
   port: ${GATEWAY_ADMIN_PORT:18083}
+  servlet:
+    session:
+      timeout: 3d
+      cookie:
+        name: INFRA_GATEWAY_ADMIN_SESSION
+        max-age: 3d
 
 infra:
+  sso:
+    enabled: true
+    issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
+    audience: infra-gateway-admin
+    permit-all:
+      - /error
+      - /actuator/health
+    client:
+      enabled: true
+      registration-id: infra-gateway-admin
+      pkce-enabled: true
+      post-logout-redirect-uri: "{baseUrl}/"
   gateway:
     admin:
       # 被管理网关的基地址；路由变更后管理后台会调用其刷新接口。

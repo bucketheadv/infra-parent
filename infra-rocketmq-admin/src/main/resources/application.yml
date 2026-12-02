@@ -9,12 +9,43 @@ spring:
         period: 0
         cachecontrol:
           no-store: true
+  security:
+    oauth2:
+      client:
+        registration:
+          infra-rocketmq-admin:
+            client-id: infra-rocketmq-admin
+            client-secret: ${INFRA_ROCKETMQ_ADMIN_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: [openid, profile, email]
+        provider:
+          infra-rocketmq-admin:
+            issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
 
 # 默认 18082 与调度管理后台（18080）、调度执行器示例（18081）错开，避免本地端口冲突。
 server:
   port: ${ROCKETMQ_ADMIN_PORT:18082}
+  servlet:
+    session:
+      timeout: 3d
+      cookie:
+        name: INFRA_ROCKETMQ_ADMIN_SESSION
+        max-age: 3d
 
 infra:
+  sso:
+    enabled: true
+    issuer-uri: ${INFRA_SSO_ISSUER_URI:http://localhost:9000}
+    audience: infra-rocketmq-admin
+    permit-all:
+      - /error
+      - /actuator/health
+    client:
+      enabled: true
+      registration-id: infra-rocketmq-admin
+      pkce-enabled: true
+      post-logout-redirect-uri: "{baseUrl}/"
   rocketmq:
     admin:
       enabled: true

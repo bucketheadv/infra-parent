@@ -45,6 +45,14 @@ public class SsoProperties {
     /** 无需认证的路径白名单，例如错误页、健康检查及前端静态资源。 */
     private List<String> permitAll = new ArrayList<>(List.of("/error", "/actuator/health"));
 
+    /**
+     * 浏览器 Client 模式下免除 CSRF 校验的路径。
+     *
+     * <p>仅用于无法携带浏览器 Session CSRF Token 的机器对机器回调或遥测上报端点；
+     * 不应将后台管理 API 放入此列表。</p>
+     */
+    private List<String> csrfIgnored = new ArrayList<>();
+
     /** 面向浏览器页面的 OAuth2 Client 登录配置。 */
     private Client client = new Client();
 
