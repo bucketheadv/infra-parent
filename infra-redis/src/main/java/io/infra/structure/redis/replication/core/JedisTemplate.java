@@ -1,5 +1,6 @@
 package io.infra.structure.redis.replication.core;
 
+import io.infra.structure.redis.replication.commands.JedisCallback;
 import io.infra.structure.redis.replication.commands.JedisMultiCallback;
 import io.infra.structure.redis.replication.commands.JedisPipelineCallback;
 import redis.clients.jedis.BinaryJedisPubSub;
@@ -23,6 +24,33 @@ import java.util.List;
  * Created on 2022/2/11 10:00 上午
  */
 public interface JedisTemplate extends ServerCommands, DatabaseCommands, JedisCommands, JedisBinaryCommands, ControlCommands, ControlBinaryCommands, ClusterCommands, ModuleCommands, GenericControlCommands, SentinelCommands, Closeable {
+    /**
+     * 返回强制路由到主节点的模板视图（适用于写后立即读等需要强一致读主节点的场景）
+     */
+    JedisTemplate master();
+
+    /**
+     * 返回优先路由到从节点的模板视图
+     */
+    JedisTemplate replica();
+
+    /**
+     * 返回优先路由到从节点的模板视图（replica 别名）
+     */
+    default JedisTemplate slave() {
+        return replica();
+    }
+
+    /**
+     * 在主节点上执行回调
+     */
+    <T> T executeOnMaster(JedisCallback<T> callback);
+
+    /**
+     * 在从节点上执行只读回调（无可用从节点时按拓扑策略回退主节点）
+     */
+    <T> T executeOnSlave(JedisCallback<T> callback);
+
     /**
      * multi操作
      * @param callback 回调方法

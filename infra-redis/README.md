@@ -13,10 +13,12 @@
 
 ## 包结构
 
-- 主从/读写分离实现位于 `io.infra.structure.redis.replication.*`
-- Cluster 实现位于 `io.infra.structure.redis.cluster.*`
-- 主从模板接口和回调位于 `io.infra.structure.redis.replication.*`
-- 配置位于 `io.infra.structure.redis.properties`
+- 自动装配与统一入口：`io.infra.structure.redis.autoconfiguration`、`io.infra.structure.redis.core`
+- Bean 注册与工厂创建：`io.infra.structure.redis.definition`、`io.infra.structure.redis.factory`
+- 主从核心接口与回调：`io.infra.structure.redis.replication.core`、`io.infra.structure.redis.replication.commands`
+- 主从拓扑、路由容错与负载均衡策略：`io.infra.structure.redis.replication.topology`、`io.infra.structure.redis.replication.routing`、`io.infra.structure.redis.replication.strategy`
+- Cluster 实现：`io.infra.structure.redis.cluster.core`
+- 配置、常量与过滤工具：`io.infra.structure.redis.properties`、`io.infra.structure.redis.constants`、`io.infra.structure.redis.filter`、`io.infra.structure.redis.utils`
 
 ## 快速开始
 
@@ -78,7 +80,9 @@ infra.redis.template.order.cluster.nodes[1].port=7002
 infra.redis.template.order.cluster.nodes[2].host=127.0.0.1
 infra.redis.template.order.cluster.nodes[2].port=7003
 
+infra.redis.template.order.cluster.client.username=
 infra.redis.template.order.cluster.client.password=
+infra.redis.template.order.cluster.client.ssl=false
 infra.redis.template.order.cluster.client.clientName=order-cluster
 infra.redis.template.order.cluster.client.connectionTimeoutMillis=2000
 infra.redis.template.order.cluster.client.socketTimeoutMillis=2000
@@ -87,6 +91,9 @@ infra.redis.template.order.cluster.client.maxTotal=16
 infra.redis.template.order.cluster.client.maxIdle=8
 infra.redis.template.order.cluster.client.minIdle=4
 infra.redis.template.order.cluster.maxAttempts=5
+infra.redis.template.order.cluster.topologyRefreshPeriodMillis=30000
+infra.redis.template.order.cluster.maxTotalRetriesDurationMillis=0
+infra.redis.template.order.cluster.readOnlyReplicas=false
 ```
 
 ## 注入方式
@@ -161,21 +168,25 @@ public class ClusterCacheService {
 
 ### 读写分离
 
-- 写操作默认只走主节点
+- 写操作固定走主节点
 - 读操作默认按 `readPreference=replica_preferred` 优先走从节点
 - 当所有从节点不可用时会自动回退到主节点
+- 支持通过 `jedisTemplate.master().get(key)` 或 `jedisTemplate.executeOnMaster(jedis -> ...)` 在单次调用中强制读主节点
 
 ### readPreference
 
 - `master`：读写都走主节点
 - `master_preferred`：优先主节点，失败后尝试从节点
-- `replica`：只读从节点
+- `replica`：只读从节点（若未配置从节点则自动回退主节点）
 - `replica_preferred`：优先从节点，失败后回退主节点
 
 ### loadBalance
 
-- `round_robin`：轮询选择候选节点
-- `random`：随机打散候选节点
+- `round_robin`：轮询选择候选从节点
+- `random`：随机打散候选从节点
+- `weight_round_robin`：按节点 `weight` 权重轮询选择候选从节点
+- `least_active`：优先选择当前活跃并发请求数最少的候选从节点
+- `failover`：顺序故障转移，固定优先使用第一个健康的从节点
 
 ## 容错策略
 
@@ -201,7 +212,9 @@ public class ClusterCacheService {
 
 - `host`
 - `port`
+- `username`
 - `password`
+- `ssl`
 - `db`
 - `clientName`
 - `connectionTimeoutMillis`
@@ -238,4 +251,4 @@ infra.redis.template.main.slaves[0].port=6380
 - `Cluster Bean` 命名规则为 `配置名 + JedisClusterTemplate`
 - stream consumer group 相关 `xreadGroup*` 操作固定走主节点
 - `evalReadonly` / `evalshaReadonly` 会走读路径
-- `mode=cluster` 时会注册 `JedisClusterTemplate`
+- `mode=cluster` 时会注册 `JedisClusterTemplate`（强制使用 `db=0`，默认每 `30000ms` 定时刷新集群槽位拓扑；如需读取从节点可开启 `readOnlyReplicas=true`）

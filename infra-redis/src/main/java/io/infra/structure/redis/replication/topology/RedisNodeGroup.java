@@ -1,4 +1,4 @@
-package io.infra.structure.redis.replication.core;
+package io.infra.structure.redis.replication.topology;
 
 import lombok.Getter;
 

@@ -3,17 +3,17 @@ package io.infra.structure.redis.properties;
 import lombok.Data;
 import io.infra.structure.redis.constants.Const;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.context.annotation.Configuration;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
+ * infra-redis 模块全局配置属性。
+ *
  * @author sven
  * Created on 2022/1/14 10:35 下午
  */
 @Data
-@Configuration
 @ConfigurationProperties(prefix = Const.configPrefix)
 public class RedisConfig {
     /**

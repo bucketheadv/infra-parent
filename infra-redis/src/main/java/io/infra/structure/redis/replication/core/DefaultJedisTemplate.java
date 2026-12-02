@@ -3,8 +3,14 @@ package io.infra.structure.redis.replication.core;
 import io.infra.structure.redis.replication.commands.JedisCallback;
 import io.infra.structure.redis.replication.commands.JedisMultiCallback;
 import io.infra.structure.redis.replication.commands.JedisPipelineCallback;
+import io.infra.structure.redis.replication.routing.RedisEndpointSelector;
+import io.infra.structure.redis.replication.routing.RedisRecoveryMonitor;
+import io.infra.structure.redis.replication.routing.RedisReplicationExecutor;
+import io.infra.structure.redis.replication.routing.RedisRouteMode;
+import io.infra.structure.redis.replication.strategy.RedisLoadBalanceRegistry;
+import io.infra.structure.redis.replication.topology.RedisEndpoint;
+import io.infra.structure.redis.replication.topology.RedisTemplateTopology;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 import redis.clients.jedis.Module;
 import redis.clients.jedis.*;
 import redis.clients.jedis.args.*;
@@ -15,86 +21,194 @@ import redis.clients.jedis.util.CompareCondition;
 import redis.clients.jedis.util.KeyValue;
 
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 /**
+ * {@link JedisTemplate} 默认实现。
+ * <p>
+ * 基于 Jedis 8 {@link ConnectionPool} 封装主从读写分离、可插拔负载均衡、节点故障短暂下线隔离以及后台探活自动恢复能力：
+ * <ul>
+ *     <li>写操作固定路由至主节点，读操作默认按 {@code readPreference} 路由至从节点并在不可用时按策略回退；</li>
+ *     <li>支持通过 {@link #master()}、{@link #replica()} 与 {@link #executeOnMaster(JedisCallback)} 显式指定路由视图。</li>
+ * </ul>
+ *
  * @author sven
  * Created on 2022/1/14 11:04 下午
  */
 @Slf4j
 public class DefaultJedisTemplate implements JedisTemplate {
+    /**
+     * 当前模板实例名称（对应 Spring Bean 名）
+     */
     private final String name;
+
+    /**
+     * 主从拓扑及容错参数配置
+     */
     private final RedisTemplateTopology topology;
+
+    /**
+     * 候选节点选择器
+     */
     private final RedisEndpointSelector endpointSelector;
 
+    /**
+     * 主从路由与故障转移执行器
+     */
+    private final RedisReplicationExecutor replicationExecutor;
+
+    /**
+     * 隔离节点后台探活恢复监视器（仅根视图持有）
+     */
+    private final RedisRecoveryMonitor recoveryMonitor;
+
+    /**
+     * 当前视图的路由模式，参见 {@link RedisRouteMode}
+     */
+    private final RedisRouteMode routeMode;
+
+    /**
+     * 根模板实例引用（用于共享主/从只读视图，避免重复创建线程池与监视器）
+     */
+    private final DefaultJedisTemplate rootTemplate;
+
+    /**
+     * 强制路由到主节点的模板视图
+     */
+    private final JedisTemplate masterView;
+
+    /**
+     * 优先路由到从节点的模板视图
+     */
+    private final JedisTemplate replicaView;
+
+    /**
+     * 使用默认负载均衡策略注册表构建主从模板实例。
+     *
+     * @param name     模板 Bean 名称
+     * @param topology 运行时主从拓扑配置
+     */
     public DefaultJedisTemplate(String name, RedisTemplateTopology topology) {
-        this.name = name;
-        this.topology = topology;
-        this.endpointSelector = new RedisEndpointSelector(topology);
+        this(name, topology, new RedisLoadBalanceRegistry());
     }
 
+    /**
+     * 使用共享负载均衡策略注册表构建主从模板实例。
+     *
+     * @param name                模板 Bean 名称
+     * @param topology            运行时主从拓扑配置
+     * @param loadBalanceRegistry 负载均衡策略注册表
+     */
+    public DefaultJedisTemplate(String name,
+                                RedisTemplateTopology topology,
+                                RedisLoadBalanceRegistry loadBalanceRegistry) {
+        this.name = name;
+        this.topology = topology;
+        this.endpointSelector = new RedisEndpointSelector(topology, loadBalanceRegistry);
+        this.replicationExecutor = new RedisReplicationExecutor(name, topology, this.endpointSelector);
+        this.recoveryMonitor = new RedisRecoveryMonitor(name, topology);
+        this.routeMode = RedisRouteMode.AUTO;
+        this.rootTemplate = this;
+        this.masterView = new DefaultJedisTemplate(name, topology, endpointSelector, replicationExecutor, RedisRouteMode.MASTER_ONLY, this);
+        this.replicaView = new DefaultJedisTemplate(name, topology, endpointSelector, replicationExecutor, RedisRouteMode.REPLICA_ONLY, this);
+    }
+
+    /**
+     * 构建轻量只读/只主路由视图实例，复用根模板的执行器与连接池拓扑。
+     */
+    private DefaultJedisTemplate(String name,
+                                 RedisTemplateTopology topology,
+                                 RedisEndpointSelector endpointSelector,
+                                 RedisReplicationExecutor replicationExecutor,
+                                 RedisRouteMode routeMode,
+                                 DefaultJedisTemplate rootTemplate) {
+        this.name = name;
+        this.topology = topology;
+        this.endpointSelector = endpointSelector;
+        this.replicationExecutor = replicationExecutor;
+        this.recoveryMonitor = null;
+        this.routeMode = routeMode;
+        this.rootTemplate = rootTemplate;
+        this.masterView = null;
+        this.replicaView = null;
+    }
+
+    /**
+     * 返回强制路由到主节点的模板视图，适用于写后立即读等强一致场景。
+     *
+     * @return 主节点路由视图
+     */
+    @Override
+    public JedisTemplate master() {
+        return rootTemplate.masterView;
+    }
+
+    /**
+     * 返回优先路由到从节点的模板视图。
+     *
+     * @return 从节点路由视图
+     */
+    @Override
+    public JedisTemplate replica() {
+        return rootTemplate.replicaView;
+    }
+
+    /**
+     * 在主节点上执行回调逻辑。
+     *
+     * @param callback Jedis 命令回调
+     * @param <T>      返回值类型
+     * @return 执行结果
+     */
+    @Override
+    public <T> T executeOnMaster(JedisCallback<T> callback) {
+        return replicationExecutor.executeWithCandidates(callback, endpointSelector.selectMasterCandidates(), false);
+    }
+
+    /**
+     * 在从节点上执行只读回调（无可用从节点时按拓扑策略回退主节点）。
+     *
+     * @param callback Jedis 命令回调
+     * @param <T>      返回值类型
+     * @return 执行结果
+     */
+    @Override
+    public <T> T executeOnSlave(JedisCallback<T> callback) {
+        return replicationExecutor.executeWithCandidates(callback, endpointSelector.selectReplicaCandidates(), true);
+    }
+
+    /**
+     * 按写操作路由执行 Jedis 回调。
+     */
     private <T> T tryGetResource(JedisCallback<T> callback) {
         return tryGetResource(callback, false);
     }
 
+    /**
+     * 按读写标记路由执行 Jedis 回调。
+     *
+     * @param callback      Jedis 命令回调
+     * @param readOperation 是否为只读操作（true 走读路径，false 固定走主节点）
+     */
     private <T> T tryGetResource(JedisCallback<T> callback, boolean readOperation) {
-        List<RedisEndpoint> candidates = endpointSelector.selectCandidates(readOperation);
-        if (candidates.isEmpty()) {
-            throw new IllegalStateException("No redis endpoints configured for template " + name);
-        }
-
-        JedisException lastException = null;
-        for (int attempt = 1; attempt <= topology.getMaxAttempts(); attempt++) {
-            long now = System.currentTimeMillis();
-            boolean attemptedEndpoint = false;
-            for (RedisEndpoint endpoint : candidates) {
-                if (!endpoint.isAvailable(now)) {
-                    continue;
-                }
-                attemptedEndpoint = true;
-                try (Jedis jedis = endpoint.getPool().getResource()) {
-                    if (topology.isProbeOnRecover() && endpoint.getIsolatedUntilMillis() > 0 && "PONG".equalsIgnoreCase(jedis.ping())) {
-                        endpoint.markSuccess();
-                    }
-                    T result = callback.apply(jedis);
-                    endpoint.markSuccess();
-                    return result;
-                } catch (JedisException e) {
-                    endpoint.markFailure(topology.getFailoverCooldownMillis());
-                    lastException = e;
-                    log.warn("redis节点访问失败, template: {}, endpoint: {}, readOperation: {}, attempt: {}, error: {}",
-                            name, endpoint.getAddress(), readOperation, attempt, ExceptionUtils.getRootCauseMessage(e));
-                }
-            }
-            if (!attemptedEndpoint) {
-                for (RedisEndpoint endpoint : candidates) {
-                    endpoint.markSuccess();
-                }
-            }
-            if (attempt < topology.getMaxAttempts() && topology.getRetryIntervalMillis() > 0) {
-                try {
-                    TimeUnit.MILLISECONDS.sleep(topology.getRetryIntervalMillis());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new JedisException("redis retry interrupted", e);
-                }
-            }
-        }
-        throw lastException == null ? new JedisException("No available redis endpoint for template " + name) : lastException;
+        return replicationExecutor.execute(routeMode, callback, readOperation);
     }
 
+    /**
+     * 关闭根模板持有的后台探活恢复监视器及全部连接池（子视图调用时直接忽略）。
+     */
     @Override
     public void close() {
+        if (routeMode != RedisRouteMode.AUTO) {
+            return;
+        }
         log.info("[{}] shutdown, bye.", name);
-        Set<JedisPool> closedPools = new HashSet<>();
-        for (RedisNodeGroup nodeGroup : topology.getNodeGroups()) {
-            if (closedPools.add(nodeGroup.getMaster().getPool())) {
-                nodeGroup.getMaster().getPool().close();
-            }
-            for (RedisEndpoint slave : nodeGroup.getSlaves()) {
-                if (closedPools.add(slave.getPool())) {
-                    slave.getPool().close();
-                }
+        if (recoveryMonitor != null) {
+            recoveryMonitor.close();
+        }
+        Set<ConnectionPool> closedPools = new HashSet<>();
+        for (RedisEndpoint endpoint : topology.getAllEndpoints()) {
+            if (endpoint != null && endpoint.getPool() != null && closedPools.add(endpoint.getPool())) {
+                endpoint.getPool().close();
             }
         }
     }
@@ -152,16 +266,6 @@ public class DefaultJedisTemplate implements JedisTemplate {
     @Override
     public List<byte[]> aclCat(byte[] category) {
         return tryGetResource(jedis -> jedis.aclCat(category));
-    }
-
-    @Override
-    public List<byte[]> aclLogBinary() {
-        return tryGetResource(Jedis::aclLogBinary);
-    }
-
-    @Override
-    public List<byte[]> aclLogBinary(int limit) {
-        return tryGetResource(jedis -> jedis.aclLogBinary(limit));
     }
 
     @Override
@@ -772,22 +876,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Double geodist(byte[] key, byte[] member1, byte[] member2) {
-        return tryGetResource(jedis -> jedis.geodist(key, member1, member2));
+        return tryGetResource(jedis -> jedis.geodist(key, member1, member2), true);
     }
 
     @Override
     public Double geodist(byte[] key, byte[] member1, byte[] member2, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geodist(key, member1, member2, unit));
+        return tryGetResource(jedis -> jedis.geodist(key, member1, member2, unit), true);
     }
 
     @Override
     public List<byte[]> geohash(byte[] key, byte[]... members) {
-        return tryGetResource(jedis -> jedis.geohash(key, members));
+        return tryGetResource(jedis -> jedis.geohash(key, members), true);
     }
 
     @Override
     public List<GeoCoordinate> geopos(byte[] key, byte[]... members) {
-        return tryGetResource(jedis -> jedis.geopos(key, members));
+        return tryGetResource(jedis -> jedis.geopos(key, members), true);
     }
 
     @Override
@@ -797,7 +901,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusReadonly(byte[] key, double longitude, double latitude, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit));
+        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit), true);
     }
 
     @Override
@@ -807,7 +911,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusReadonly(byte[] key, double longitude, double latitude, double radius, GeoUnit unit, GeoRadiusParam param) {
-        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit, param));
+        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit, param), true);
     }
 
     @Override
@@ -817,7 +921,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusByMemberReadonly(byte[] key, byte[] member, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit));
+        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit), true);
     }
 
     @Override
@@ -827,7 +931,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusByMemberReadonly(byte[] key, byte[] member, double radius, GeoUnit unit, GeoRadiusParam param) {
-        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit, param));
+        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit, param), true);
     }
 
     @Override
@@ -842,27 +946,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> geosearch(byte[] key, byte[] member, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, member, radius, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, member, radius, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(byte[] key, GeoCoordinate coord, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, coord, radius, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, coord, radius, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(byte[] key, byte[] member, double width, double height, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, member, width, height, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, member, width, height, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(byte[] key, GeoCoordinate coord, double width, double height, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, coord, width, height, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, coord, width, height, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(byte[] key, GeoSearchParam params) {
-        return tryGetResource(jedis -> jedis.geosearch(key, params));
+        return tryGetResource(jedis -> jedis.geosearch(key, params), true);
     }
 
     @Override
@@ -912,22 +1016,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Double geodist(String key, String member1, String member2) {
-        return tryGetResource(jedis -> jedis.geodist(key, member1, member2));
+        return tryGetResource(jedis -> jedis.geodist(key, member1, member2), true);
     }
 
     @Override
     public Double geodist(String key, String member1, String member2, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geodist(key, member1, member2, unit));
+        return tryGetResource(jedis -> jedis.geodist(key, member1, member2, unit), true);
     }
 
     @Override
     public List<String> geohash(String key, String... members) {
-        return tryGetResource(jedis -> jedis.geohash(key, members));
+        return tryGetResource(jedis -> jedis.geohash(key, members), true);
     }
 
     @Override
     public List<GeoCoordinate> geopos(String key, String... members) {
-        return tryGetResource(jedis -> jedis.geopos(key, members));
+        return tryGetResource(jedis -> jedis.geopos(key, members), true);
     }
 
     @Override
@@ -937,7 +1041,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusReadonly(String key, double longitude, double latitude, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit));
+        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit), true);
     }
 
     @Override
@@ -947,7 +1051,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusReadonly(String key, double longitude, double latitude, double radius, GeoUnit unit, GeoRadiusParam param) {
-        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit, param));
+        return tryGetResource(jedis -> jedis.georadiusReadonly(key, longitude, latitude, radius, unit, param), true);
     }
 
     @Override
@@ -957,7 +1061,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusByMemberReadonly(String key, String member, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit));
+        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit), true);
     }
 
     @Override
@@ -967,7 +1071,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> georadiusByMemberReadonly(String key, String member, double radius, GeoUnit unit, GeoRadiusParam param) {
-        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit, param));
+        return tryGetResource(jedis -> jedis.georadiusByMemberReadonly(key, member, radius, unit, param), true);
     }
 
     @Override
@@ -982,27 +1086,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<GeoRadiusResponse> geosearch(String key, String member, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, member, radius, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, member, radius, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(String key, GeoCoordinate coord, double radius, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, coord, radius, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, coord, radius, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(String key, String member, double width, double height, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, member, width, height, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, member, width, height, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(String key, GeoCoordinate coord, double width, double height, GeoUnit unit) {
-        return tryGetResource(jedis -> jedis.geosearch(key, coord, width, height, unit));
+        return tryGetResource(jedis -> jedis.geosearch(key, coord, width, height, unit), true);
     }
 
     @Override
     public List<GeoRadiusResponse> geosearch(String key, GeoSearchParam params) {
-        return tryGetResource(jedis -> jedis.geosearch(key, params));
+        return tryGetResource(jedis -> jedis.geosearch(key, params), true);
     }
 
     @Override
@@ -1097,7 +1201,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public boolean hexists(byte[] key, byte[] field) {
-        return tryGetResource(jedis -> jedis.hexists(key, field));
+        return tryGetResource(jedis -> jedis.hexists(key, field), true);
     }
 
     @Override
@@ -1127,17 +1231,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] hrandfield(byte[] key) {
-        return tryGetResource(jedis -> jedis.hrandfield(key));
+        return tryGetResource(jedis -> jedis.hrandfield(key), true);
     }
 
     @Override
     public List<byte[]> hrandfield(byte[] key, long count) {
-        return tryGetResource(jedis -> jedis.hrandfield(key, count));
+        return tryGetResource(jedis -> jedis.hrandfield(key, count), true);
     }
 
     @Override
     public List<Map.Entry<byte[], byte[]>> hrandfieldWithValues(byte[] key, long count) {
-        return tryGetResource(jedis -> jedis.hrandfieldWithValues(key, count));
+        return tryGetResource(jedis -> jedis.hrandfieldWithValues(key, count), true);
     }
 
     @Override
@@ -1152,7 +1256,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long hstrlen(byte[] key, byte[] field) {
-        return tryGetResource(jedis -> jedis.hstrlen(key, field));
+        return tryGetResource(jedis -> jedis.hstrlen(key, field), true);
     }
 
     @Override
@@ -1197,22 +1301,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<Long> hexpireTime(byte[] key, byte[]... fields) {
-        return tryGetResource(jedis -> jedis.hexpireTime(key, fields));
+        return tryGetResource(jedis -> jedis.hexpireTime(key, fields), true);
     }
 
     @Override
     public List<Long> hpexpireTime(byte[] key, byte[]... fields) {
-        return tryGetResource(jedis -> jedis.hpexpireTime(key, fields));
+        return tryGetResource(jedis -> jedis.hpexpireTime(key, fields), true);
     }
 
     @Override
     public List<Long> httl(byte[] key, byte[]... fields) {
-        return tryGetResource(jedis -> jedis.httl(key, fields));
+        return tryGetResource(jedis -> jedis.httl(key, fields), true);
     }
 
     @Override
     public List<Long> hpttl(byte[] key, byte[]... fields) {
-        return tryGetResource(jedis -> jedis.hpttl(key, fields));
+        return tryGetResource(jedis -> jedis.hpttl(key, fields), true);
     }
 
     @Override
@@ -1282,7 +1386,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public boolean hexists(String key, String field) {
-        return tryGetResource(jedis -> jedis.hexists(key, field));
+        return tryGetResource(jedis -> jedis.hexists(key, field), true);
     }
 
     @Override
@@ -1312,17 +1416,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String hrandfield(String key) {
-        return tryGetResource(jedis -> jedis.hrandfield(key));
+        return tryGetResource(jedis -> jedis.hrandfield(key), true);
     }
 
     @Override
     public List<String> hrandfield(String key, long count) {
-        return tryGetResource(jedis -> jedis.hrandfield(key, count));
+        return tryGetResource(jedis -> jedis.hrandfield(key, count), true);
     }
 
     @Override
     public List<Map.Entry<String, String>> hrandfieldWithValues(String key, long count) {
-        return tryGetResource(jedis -> jedis.hrandfieldWithValues(key, count));
+        return tryGetResource(jedis -> jedis.hrandfieldWithValues(key, count), true);
     }
 
     @Override
@@ -1337,7 +1441,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long hstrlen(String key, String field) {
-        return tryGetResource(jedis -> jedis.hstrlen(key, field));
+        return tryGetResource(jedis -> jedis.hstrlen(key, field), true);
     }
 
     @Override
@@ -1382,22 +1486,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<Long> hexpireTime(String key, String... fields) {
-        return tryGetResource(jedis -> jedis.hexpireTime(key, fields));
+        return tryGetResource(jedis -> jedis.hexpireTime(key, fields), true);
     }
 
     @Override
     public List<Long> hpexpireTime(String key, String... fields) {
-        return tryGetResource(jedis -> jedis.hpexpireTime(key, fields));
+        return tryGetResource(jedis -> jedis.hpexpireTime(key, fields), true);
     }
 
     @Override
     public List<Long> httl(String key, String... fields) {
-        return tryGetResource(jedis -> jedis.httl(key, fields));
+        return tryGetResource(jedis -> jedis.httl(key, fields), true);
     }
 
     @Override
     public List<Long> hpttl(String key, String... fields) {
-        return tryGetResource(jedis -> jedis.hpttl(key, fields));
+        return tryGetResource(jedis -> jedis.hpttl(key, fields), true);
     }
 
     @Override
@@ -1417,12 +1521,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long pfcount(byte[] key) {
-        return tryGetResource(jedis -> jedis.pfcount(key));
+        return tryGetResource(jedis -> jedis.pfcount(key), true);
     }
 
     @Override
     public long pfcount(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.pfcount(keys));
+        return tryGetResource(jedis -> jedis.pfcount(keys), true);
     }
 
     @Override
@@ -1437,22 +1541,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long pfcount(String key) {
-        return tryGetResource(jedis -> jedis.pfcount(key));
+        return tryGetResource(jedis -> jedis.pfcount(key), true);
     }
 
     @Override
     public long pfcount(String... keys) {
-        return tryGetResource(jedis -> jedis.pfcount(keys));
+        return tryGetResource(jedis -> jedis.pfcount(keys), true);
     }
 
     @Override
     public boolean exists(byte[] key) {
-        return tryGetResource(jedis -> jedis.exists(key));
+        return tryGetResource(jedis -> jedis.exists(key), true);
     }
 
     @Override
     public long exists(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.exists(keys));
+        return tryGetResource(jedis -> jedis.exists(keys), true);
     }
 
     @Override
@@ -1462,12 +1566,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String type(byte[] key) {
-        return tryGetResource(jedis -> jedis.type(key));
+        return tryGetResource(jedis -> jedis.type(key), true);
     }
 
     @Override
     public byte[] dump(byte[] key) {
-        return tryGetResource(jedis -> jedis.dump(key));
+        return tryGetResource(jedis -> jedis.dump(key), true);
     }
 
     @Override
@@ -1502,12 +1606,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long expireTime(byte[] key) {
-        return tryGetResource(jedis -> jedis.expireTime(key));
+        return tryGetResource(jedis -> jedis.expireTime(key), true);
     }
 
     @Override
     public long pexpireTime(byte[] key) {
-        return tryGetResource(jedis -> jedis.pexpireTime(key));
+        return tryGetResource(jedis -> jedis.pexpireTime(key), true);
     }
 
     @Override
@@ -1532,12 +1636,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long ttl(byte[] key) {
-        return tryGetResource(jedis -> jedis.ttl(key));
+        return tryGetResource(jedis -> jedis.ttl(key), true);
     }
 
     @Override
     public long pttl(byte[] key) {
-        return tryGetResource(jedis -> jedis.pttl(key));
+        return tryGetResource(jedis -> jedis.pttl(key), true);
     }
 
     @Override
@@ -1677,17 +1781,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] randomBinaryKey() {
-        return tryGetResource(Jedis::randomBinaryKey);
+        return tryGetResource(Jedis::randomBinaryKey, true);
     }
 
     @Override
     public boolean exists(String key) {
-        return tryGetResource(jedis -> jedis.exists(key));
+        return tryGetResource(jedis -> jedis.exists(key), true);
     }
 
     @Override
     public long exists(String... keys) {
-        return tryGetResource(jedis -> jedis.exists(keys));
+        return tryGetResource(jedis -> jedis.exists(keys), true);
     }
 
     @Override
@@ -1697,12 +1801,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String type(String key) {
-        return tryGetResource(jedis -> jedis.type(key));
+        return tryGetResource(jedis -> jedis.type(key), true);
     }
 
     @Override
     public byte[] dump(String key) {
-        return tryGetResource(jedis -> jedis.dump(key));
+        return tryGetResource(jedis -> jedis.dump(key), true);
     }
 
     @Override
@@ -1737,12 +1841,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long expireTime(String key) {
-        return tryGetResource(jedis -> jedis.expireTime(key));
+        return tryGetResource(jedis -> jedis.expireTime(key), true);
     }
 
     @Override
     public long pexpireTime(String key) {
-        return tryGetResource(jedis -> jedis.pexpireTime(key));
+        return tryGetResource(jedis -> jedis.pexpireTime(key), true);
     }
 
     @Override
@@ -1767,12 +1871,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long ttl(String key) {
-        return tryGetResource(jedis -> jedis.ttl(key));
+        return tryGetResource(jedis -> jedis.ttl(key), true);
     }
 
     @Override
     public long pttl(String key) {
-        return tryGetResource(jedis -> jedis.pttl(key));
+        return tryGetResource(jedis -> jedis.pttl(key), true);
     }
 
     @Override
@@ -1932,7 +2036,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String randomKey() {
-        return tryGetResource(Jedis::randomKey);
+        return tryGetResource(Jedis::randomKey, true);
     }
 
     @Override
@@ -2063,6 +2167,26 @@ public class DefaultJedisTemplate implements JedisTemplate {
     @Override
     public byte[] blmove(byte[] srcKey, byte[] dstKey, ListDirection from, ListDirection to, double timeout) {
         return tryGetResource(jedis -> jedis.blmove(srcKey, dstKey, from, to, timeout));
+    }
+
+    @Override
+    public List<byte[]> lmovem(byte[] srcKey, byte[] dstKey, ListDirection from, ListDirection to) {
+        return tryGetResource(jedis -> jedis.lmovem(srcKey, dstKey, from, to));
+    }
+
+    @Override
+    public List<byte[]> lmovem(byte[] srcKey, byte[] dstKey, ListDirection from, ListDirection to, LMoveMParams params) {
+        return tryGetResource(jedis -> jedis.lmovem(srcKey, dstKey, from, to, params));
+    }
+
+    @Override
+    public List<byte[]> blmovem(byte[] srcKey, byte[] dstKey, ListDirection from, ListDirection to, double timeout) {
+        return tryGetResource(jedis -> jedis.blmovem(srcKey, dstKey, from, to, timeout));
+    }
+
+    @Override
+    public List<byte[]> blmovem(byte[] srcKey, byte[] dstKey, ListDirection from, ListDirection to, double timeout, LMoveMParams params) {
+        return tryGetResource(jedis -> jedis.blmovem(srcKey, dstKey, from, to, timeout, params));
     }
 
     @Override
@@ -2233,6 +2357,26 @@ public class DefaultJedisTemplate implements JedisTemplate {
     @Override
     public String blmove(String srcKey, String dstKey, ListDirection from, ListDirection to, double timeout) {
         return tryGetResource(jedis -> jedis.blmove(srcKey, dstKey, from, to, timeout));
+    }
+
+    @Override
+    public List<String> lmovem(String srcKey, String dstKey, ListDirection from, ListDirection to) {
+        return tryGetResource(jedis -> jedis.lmovem(srcKey, dstKey, from, to));
+    }
+
+    @Override
+    public List<String> lmovem(String srcKey, String dstKey, ListDirection from, ListDirection to, LMoveMParams params) {
+        return tryGetResource(jedis -> jedis.lmovem(srcKey, dstKey, from, to, params));
+    }
+
+    @Override
+    public List<String> blmovem(String srcKey, String dstKey, ListDirection from, ListDirection to, double timeout) {
+        return tryGetResource(jedis -> jedis.blmovem(srcKey, dstKey, from, to, timeout));
+    }
+
+    @Override
+    public List<String> blmovem(String srcKey, String dstKey, ListDirection from, ListDirection to, double timeout, LMoveMParams params) {
+        return tryGetResource(jedis -> jedis.blmovem(srcKey, dstKey, from, to, timeout, params));
     }
 
     @Override
@@ -2702,12 +2846,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] srandmember(byte[] key) {
-        return tryGetResource(jedis -> jedis.srandmember(key));
+        return tryGetResource(jedis -> jedis.srandmember(key), true);
     }
 
     @Override
     public List<byte[]> srandmember(byte[] key, int count) {
-        return tryGetResource(jedis -> jedis.srandmember(key, count));
+        return tryGetResource(jedis -> jedis.srandmember(key, count), true);
     }
 
     @Override
@@ -2717,7 +2861,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Set<byte[]> sdiff(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.sdiff(keys));
+        return tryGetResource(jedis -> jedis.sdiff(keys), true);
     }
 
     @Override
@@ -2727,7 +2871,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Set<byte[]> sinter(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.sinter(keys));
+        return tryGetResource(jedis -> jedis.sinter(keys), true);
     }
 
     @Override
@@ -2737,17 +2881,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long sintercard(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.sintercard(keys));
+        return tryGetResource(jedis -> jedis.sintercard(keys), true);
     }
 
     @Override
     public long sintercard(int limit, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.sintercard(limit, keys));
+        return tryGetResource(jedis -> jedis.sintercard(limit, keys), true);
     }
 
     @Override
     public Set<byte[]> sunion(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.sunion(keys));
+        return tryGetResource(jedis -> jedis.sunion(keys), true);
     }
 
     @Override
@@ -2802,12 +2946,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String srandmember(String key) {
-        return tryGetResource(jedis -> jedis.srandmember(key));
+        return tryGetResource(jedis -> jedis.srandmember(key), true);
     }
 
     @Override
     public List<String> srandmember(String key, int count) {
-        return tryGetResource(jedis -> jedis.srandmember(key, count));
+        return tryGetResource(jedis -> jedis.srandmember(key, count), true);
     }
 
     @Override
@@ -2817,7 +2961,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Set<String> sdiff(String... keys) {
-        return tryGetResource(jedis -> jedis.sdiff(keys));
+        return tryGetResource(jedis -> jedis.sdiff(keys), true);
     }
 
     @Override
@@ -2827,7 +2971,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Set<String> sinter(String... keys) {
-        return tryGetResource(jedis -> jedis.sinter(keys));
+        return tryGetResource(jedis -> jedis.sinter(keys), true);
     }
 
     @Override
@@ -2837,17 +2981,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long sintercard(String... keys) {
-        return tryGetResource(jedis -> jedis.sintercard(keys));
+        return tryGetResource(jedis -> jedis.sintercard(keys), true);
     }
 
     @Override
     public long sintercard(int limit, String... keys) {
-        return tryGetResource(jedis -> jedis.sintercard(limit, keys));
+        return tryGetResource(jedis -> jedis.sintercard(limit, keys), true);
     }
 
     @Override
     public Set<String> sunion(String... keys) {
-        return tryGetResource(jedis -> jedis.sunion(keys));
+        return tryGetResource(jedis -> jedis.sunion(keys), true);
     }
 
     @Override
@@ -2932,22 +3076,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Long zrank(byte[] key, byte[] member) {
-        return tryGetResource(jedis -> jedis.zrank(key, member));
+        return tryGetResource(jedis -> jedis.zrank(key, member), true);
     }
 
     @Override
     public Long zrevrank(byte[] key, byte[] member) {
-        return tryGetResource(jedis -> jedis.zrevrank(key, member));
+        return tryGetResource(jedis -> jedis.zrevrank(key, member), true);
     }
 
     @Override
     public KeyValue<Long, Double> zrankWithScore(byte[] key, byte[] member) {
-        return tryGetResource(jedis -> jedis.zrankWithScore(key, member));
+        return tryGetResource(jedis -> jedis.zrankWithScore(key, member), true);
     }
 
     @Override
     public KeyValue<Long, Double> zrevrankWithScore(byte[] key, byte[] member) {
-        return tryGetResource(jedis -> jedis.zrevrankWithScore(key, member));
+        return tryGetResource(jedis -> jedis.zrevrankWithScore(key, member), true);
     }
 
     @Override
@@ -2987,17 +3131,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] zrandmember(byte[] key) {
-        return tryGetResource(jedis -> jedis.zrandmember(key));
+        return tryGetResource(jedis -> jedis.zrandmember(key), true);
     }
 
     @Override
     public List<byte[]> zrandmember(byte[] key, long count) {
-        return tryGetResource(jedis -> jedis.zrandmember(key, count));
+        return tryGetResource(jedis -> jedis.zrandmember(key, count), true);
     }
 
     @Override
     public List<Tuple> zrandmemberWithScores(byte[] key, long count) {
-        return tryGetResource(jedis -> jedis.zrandmemberWithScores(key, count));
+        return tryGetResource(jedis -> jedis.zrandmemberWithScores(key, count), true);
     }
 
     @Override
@@ -3142,27 +3286,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long zlexcount(byte[] key, byte[] min, byte[] max) {
-        return tryGetResource(jedis -> jedis.zlexcount(key, min, max));
+        return tryGetResource(jedis -> jedis.zlexcount(key, min, max), true);
     }
 
     @Override
     public List<byte[]> zrangeByLex(byte[] key, byte[] min, byte[] max) {
-        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max));
+        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max), true);
     }
 
     @Override
     public List<byte[]> zrangeByLex(byte[] key, byte[] min, byte[] max, int offset, int count) {
-        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max, offset, count));
+        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max, offset, count), true);
     }
 
     @Override
     public List<byte[]> zrevrangeByLex(byte[] key, byte[] max, byte[] min) {
-        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min));
+        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min), true);
     }
 
     @Override
     public List<byte[]> zrevrangeByLex(byte[] key, byte[] max, byte[] min, int offset, int count) {
-        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min, offset, count));
+        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min, offset, count), true);
     }
 
     @Override
@@ -3187,12 +3331,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<byte[]> zdiff(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zdiff(keys));
+        return tryGetResource(jedis -> jedis.zdiff(keys), true);
     }
 
     @Override
     public List<Tuple> zdiffWithScores(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zdiffWithScores(keys));
+        return tryGetResource(jedis -> jedis.zdiffWithScores(keys), true);
     }
 
     @Override
@@ -3207,12 +3351,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<byte[]> zinter(ZParams zParams, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zinter(zParams, keys));
+        return tryGetResource(jedis -> jedis.zinter(zParams, keys), true);
     }
 
     @Override
     public List<Tuple> zinterWithScores(ZParams zParams, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zinterWithScores(zParams, keys));
+        return tryGetResource(jedis -> jedis.zinterWithScores(zParams, keys), true);
     }
 
     @Override
@@ -3227,22 +3371,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long zintercard(byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zintercard(keys));
+        return tryGetResource(jedis -> jedis.zintercard(keys), true);
     }
 
     @Override
     public long zintercard(long limit, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zintercard(limit, keys));
+        return tryGetResource(jedis -> jedis.zintercard(limit, keys), true);
     }
 
     @Override
     public List<byte[]> zunion(ZParams zParams, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zunion(zParams, keys));
+        return tryGetResource(jedis -> jedis.zunion(zParams, keys), true);
     }
 
     @Override
     public List<Tuple> zunionWithScores(ZParams zParams, byte[]... keys) {
-        return tryGetResource(jedis -> jedis.zunionWithScores(zParams, keys));
+        return tryGetResource(jedis -> jedis.zunionWithScores(zParams, keys), true);
     }
 
     @Override
@@ -3317,22 +3461,22 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Long zrank(String key, String member) {
-        return tryGetResource(jedis -> jedis.zrank(key, member));
+        return tryGetResource(jedis -> jedis.zrank(key, member), true);
     }
 
     @Override
     public Long zrevrank(String key, String member) {
-        return tryGetResource(jedis -> jedis.zrevrank(key, member));
+        return tryGetResource(jedis -> jedis.zrevrank(key, member), true);
     }
 
     @Override
     public KeyValue<Long, Double> zrankWithScore(String key, String member) {
-        return tryGetResource(jedis -> jedis.zrankWithScore(key, member));
+        return tryGetResource(jedis -> jedis.zrankWithScore(key, member), true);
     }
 
     @Override
     public KeyValue<Long, Double> zrevrankWithScore(String key, String member) {
-        return tryGetResource(jedis -> jedis.zrevrankWithScore(key, member));
+        return tryGetResource(jedis -> jedis.zrevrankWithScore(key, member), true);
     }
 
     @Override
@@ -3372,17 +3516,17 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String zrandmember(String key) {
-        return tryGetResource(jedis -> jedis.zrandmember(key));
+        return tryGetResource(jedis -> jedis.zrandmember(key), true);
     }
 
     @Override
     public List<String> zrandmember(String key, long count) {
-        return tryGetResource(jedis -> jedis.zrandmember(key, count));
+        return tryGetResource(jedis -> jedis.zrandmember(key, count), true);
     }
 
     @Override
     public List<Tuple> zrandmemberWithScores(String key, long count) {
-        return tryGetResource(jedis -> jedis.zrandmemberWithScores(key, count));
+        return tryGetResource(jedis -> jedis.zrandmemberWithScores(key, count), true);
     }
 
     @Override
@@ -3501,8 +3645,8 @@ public class DefaultJedisTemplate implements JedisTemplate {
     }
 
     @Override
-    public List<Tuple> zrevrangeByScoreWithScores(String key, double min, double max, int offset, int count) {
-        return tryGetResource(jedis -> jedis.zrangeByScoreWithScores(key, min, max, offset, count), true);
+    public List<Tuple> zrevrangeByScoreWithScores(String key, double max, double min, int offset, int count) {
+        return tryGetResource(jedis -> jedis.zrevrangeByScoreWithScores(key, max, min, offset, count), true);
     }
 
     @Override
@@ -3527,27 +3671,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long zlexcount(String key, String min, String max) {
-        return tryGetResource(jedis -> jedis.zlexcount(key, min, max));
+        return tryGetResource(jedis -> jedis.zlexcount(key, min, max), true);
     }
 
     @Override
     public List<String> zrangeByLex(String key, String min, String max) {
-        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max));
+        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max), true);
     }
 
     @Override
     public List<String> zrangeByLex(String key, String min, String max, int offset, int count) {
-        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max, offset, count));
+        return tryGetResource(jedis -> jedis.zrangeByLex(key, min, max, offset, count), true);
     }
 
     @Override
     public List<String> zrevrangeByLex(String key, String max, String min) {
-        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min));
+        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min), true);
     }
 
     @Override
     public List<String> zrevrangeByLex(String key, String max, String min, int offset, int count) {
-        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min, offset, count));
+        return tryGetResource(jedis -> jedis.zrevrangeByLex(key, max, min, offset, count), true);
     }
 
     @Override
@@ -3572,12 +3716,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<String> zdiff(String... keys) {
-        return tryGetResource(jedis -> jedis.zdiff(keys));
+        return tryGetResource(jedis -> jedis.zdiff(keys), true);
     }
 
     @Override
     public List<Tuple> zdiffWithScores(String... keys) {
-        return tryGetResource(jedis -> jedis.zdiffWithScores(keys));
+        return tryGetResource(jedis -> jedis.zdiffWithScores(keys), true);
     }
 
     @Override
@@ -3602,32 +3746,32 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long zintercard(String... keys) {
-        return tryGetResource(jedis -> jedis.zintercard(keys));
+        return tryGetResource(jedis -> jedis.zintercard(keys), true);
     }
 
     @Override
     public long zintercard(long limit, String... keys) {
-        return tryGetResource(jedis -> jedis.zintercard(limit, keys));
+        return tryGetResource(jedis -> jedis.zintercard(limit, keys), true);
     }
 
     @Override
     public List<String> zinter(ZParams zParams, String... keys) {
-        return tryGetResource(jedis -> jedis.zinter(zParams, keys));
+        return tryGetResource(jedis -> jedis.zinter(zParams, keys), true);
     }
 
     @Override
     public List<Tuple> zinterWithScores(ZParams zParams, String... keys) {
-        return tryGetResource(jedis -> jedis.zinterWithScores(zParams, keys));
+        return tryGetResource(jedis -> jedis.zinterWithScores(zParams, keys), true);
     }
 
     @Override
     public List<String> zunion(ZParams zParams, String... keys) {
-        return tryGetResource(jedis -> jedis.zunion(zParams, keys));
+        return tryGetResource(jedis -> jedis.zunion(zParams, keys), true);
     }
 
     @Override
     public List<Tuple> zunionWithScores(ZParams zParams, String... keys) {
-        return tryGetResource(jedis -> jedis.zunionWithScores(zParams, keys));
+        return tryGetResource(jedis -> jedis.zunionWithScores(zParams, keys), true);
     }
 
     @Override
@@ -3667,27 +3811,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long xlen(byte[] key) {
-        return tryGetResource(jedis -> jedis.xlen(key));
+        return tryGetResource(jedis -> jedis.xlen(key), true);
     }
 
     @Override
     public List<Object> xrange(byte[] key, byte[] start, byte[] end) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end), true);
     }
 
     @Override
     public List<Object> xrange(byte[] key, byte[] start, byte[] end, int count) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end, count));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end, count), true);
     }
 
     @Override
     public List<Object> xrevrange(byte[] key, byte[] end, byte[] start) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start), true);
     }
 
     @Override
     public List<Object> xrevrange(byte[] key, byte[] end, byte[] start, int count) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count), true);
     }
 
     @Override
@@ -3757,12 +3901,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Object xpending(byte[] key, byte[] groupname) {
-        return tryGetResource(jedis -> jedis.xpending(key, groupname));
+        return tryGetResource(jedis -> jedis.xpending(key, groupname), true);
     }
 
     @Override
     public List<Object> xpending(byte[] key, byte[] groupname, XPendingParams params) {
-        return tryGetResource(jedis -> jedis.xpending(key, groupname, params));
+        return tryGetResource(jedis -> jedis.xpending(key, groupname, params), true);
     }
 
     @Override
@@ -3787,7 +3931,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Object xinfoStream(byte[] key) {
-        return tryGetResource(jedis -> jedis.xinfoStream(key));
+        return tryGetResource(jedis -> jedis.xinfoStream(key), true);
     }
 
     @Override
@@ -3802,12 +3946,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<Object> xinfoGroups(byte[] key) {
-        return tryGetResource(jedis -> jedis.xinfoGroups(key));
+        return tryGetResource(jedis -> jedis.xinfoGroups(key), true);
     }
 
     @Override
     public List<Object> xinfoConsumers(byte[] key, byte[] group) {
-        return tryGetResource(jedis -> jedis.xinfoConsumers(key, group));
+        return tryGetResource(jedis -> jedis.xinfoConsumers(key, group), true);
     }
 
     @Override
@@ -3854,7 +3998,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long xlen(String key) {
-        return tryGetResource(jedis -> jedis.xlen(key));
+        return tryGetResource(jedis -> jedis.xlen(key), true);
     }
 
     @Override
@@ -3869,42 +4013,42 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<StreamEntry> xrange(String key, StreamEntryID start, StreamEntryID end) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end), true);
     }
 
     @Override
     public List<StreamEntry> xrange(String key, StreamEntryID start, StreamEntryID end, int count) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end, count));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end, count), true);
     }
 
     @Override
     public List<StreamEntry> xrevrange(String key, StreamEntryID end, StreamEntryID start) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start), true);
     }
 
     @Override
     public List<StreamEntry> xrevrange(String key, StreamEntryID end, StreamEntryID start, int count) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count), true);
     }
 
     @Override
     public List<StreamEntry> xrange(String key, String start, String end) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end), true);
     }
 
     @Override
     public List<StreamEntry> xrange(String key, String start, String end, int count) {
-        return tryGetResource(jedis -> jedis.xrange(key, start, end, count));
+        return tryGetResource(jedis -> jedis.xrange(key, start, end, count), true);
     }
 
     @Override
     public List<StreamEntry> xrevrange(String key, String end, String start) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start), true);
     }
 
     @Override
     public List<StreamEntry> xrevrange(String key, String end, String start, int count) {
-        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count));
+        return tryGetResource(jedis -> jedis.xrevrange(key, end, start, count), true);
     }
 
     @Override
@@ -3949,12 +4093,12 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public StreamPendingSummary xpending(String key, String groupname) {
-        return tryGetResource(jedis -> jedis.xpending(key, groupname));
+        return tryGetResource(jedis -> jedis.xpending(key, groupname), true);
     }
 
     @Override
     public List<StreamPendingEntry> xpending(String key, String groupname, XPendingParams xPendingParams) {
-        return tryGetResource(jedis -> jedis.xpending(key, groupname, xPendingParams));
+        return tryGetResource(jedis -> jedis.xpending(key, groupname, xPendingParams), true);
     }
 
     @Override
@@ -4004,7 +4148,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public StreamInfo xinfoStream(String key) {
-        return tryGetResource(jedis -> jedis.xinfoStream(key));
+        return tryGetResource(jedis -> jedis.xinfoStream(key), true);
     }
 
     @Override
@@ -4019,27 +4163,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<StreamGroupInfo> xinfoGroups(String key) {
-        return tryGetResource(jedis -> jedis.xinfoGroups(key));
+        return tryGetResource(jedis -> jedis.xinfoGroups(key), true);
     }
 
     @Override
     public List<StreamConsumersInfo> xinfoConsumers(String key, String group) {
-        return tryGetResource(jedis -> jedis.xinfoConsumers(key, group));
+        return tryGetResource(jedis -> jedis.xinfoConsumers(key, group), true);
     }
 
     @Override
     public List<StreamConsumerInfo> xinfoConsumers2(String key, String group) {
-        return tryGetResource(jedis -> jedis.xinfoConsumers2(key, group));
+        return tryGetResource(jedis -> jedis.xinfoConsumers2(key, group), true);
     }
 
     @Override
-    public List<Map.Entry<String, List<StreamEntry>>> xread(XReadParams xReadParams, Map<String, StreamEntryID> streams) {
-        return tryGetResource(jedis -> jedis.xread(xReadParams, streams));
+    public List< Map.Entry<String, List<StreamEntry>>> xread(XReadParams xReadParams, Map<String, StreamEntryID> streams) {
+        return tryGetResource(jedis -> jedis.xread(xReadParams, streams), true);
     }
 
     @Override
     public Map<String, List<StreamEntry>> xreadAsMap(XReadParams xReadParams, Map<String, StreamEntryID> streams) {
-        return tryGetResource(jedis -> jedis.xreadAsMap(xReadParams, streams));
+        return tryGetResource(jedis -> jedis.xreadAsMap(xReadParams, streams), true);
     }
 
     @Override
@@ -4094,7 +4238,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public boolean getbit(byte[] key, long offset) {
-        return tryGetResource(jedis -> jedis.getbit(key, offset));
+        return tryGetResource(jedis -> jedis.getbit(key, offset), true);
     }
 
     @Override
@@ -4104,7 +4248,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] getrange(byte[] key, long startOffset, long endOffset) {
-        return tryGetResource(jedis -> jedis.getrange(key, startOffset, endOffset));
+        return tryGetResource(jedis -> jedis.getrange(key, startOffset, endOffset), true);
     }
 
     @Override
@@ -4158,6 +4302,21 @@ public class DefaultJedisTemplate implements JedisTemplate {
     }
 
     @Override
+    public List<Long> increx(byte[] key) {
+        return tryGetResource(jedis -> jedis.increx(key));
+    }
+
+    @Override
+    public List<Long> increx(byte[] key, long increment, IncrexParams params) {
+        return tryGetResource(jedis -> jedis.increx(key, increment, params));
+    }
+
+    @Override
+    public List<Double> increx(byte[] key, double increment, IncrexFloatParams params) {
+        return tryGetResource(jedis -> jedis.increx(key, increment, params));
+    }
+
+    @Override
     public long decr(byte[] key) {
         return tryGetResource(jedis -> jedis.decr(key));
     }
@@ -4174,7 +4333,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public byte[] substr(byte[] key, int start, int end) {
-        return tryGetResource(jedis -> jedis.substr(key, start, end));
+        return tryGetResource(jedis -> jedis.substr(key, start, end), true);
     }
 
     @Override
@@ -4184,27 +4343,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long bitcount(byte[] key) {
-        return tryGetResource(jedis -> jedis.bitcount(key));
+        return tryGetResource(jedis -> jedis.bitcount(key), true);
     }
 
     @Override
     public long bitcount(byte[] key, long start, long end) {
-        return tryGetResource(jedis -> jedis.bitcount(key, start, end));
+        return tryGetResource(jedis -> jedis.bitcount(key, start, end), true);
     }
 
     @Override
     public long bitcount(byte[] key, long start, long end, BitCountOption option) {
-        return tryGetResource(jedis -> jedis.bitcount(key, start, end, option));
+        return tryGetResource(jedis -> jedis.bitcount(key, start, end, option), true);
     }
 
     @Override
     public long bitpos(byte[] key, boolean value) {
-        return tryGetResource(jedis -> jedis.bitpos(key, value));
+        return tryGetResource(jedis -> jedis.bitpos(key, value), true);
     }
 
     @Override
     public long bitpos(byte[] key, boolean value, BitPosParams params) {
-        return tryGetResource(jedis -> jedis.bitpos(key, value, params));
+        return tryGetResource(jedis -> jedis.bitpos(key, value, params), true);
     }
 
     @Override
@@ -4214,7 +4373,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<Long> bitfieldReadonly(byte[] key, byte[]... arguments) {
-        return tryGetResource(jedis -> jedis.bitfieldReadonly(key, arguments));
+        return tryGetResource(jedis -> jedis.bitfieldReadonly(key, arguments), true);
     }
 
     @Override
@@ -4224,7 +4383,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public LCSMatchResult lcs(byte[] keyA, byte[] keyB, LCSParams params) {
-        return tryGetResource(jedis -> jedis.lcs(keyA, keyB, params));
+        return tryGetResource(jedis -> jedis.lcs(keyA, keyB, params), true);
     }
 
     @Override
@@ -4269,7 +4428,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public boolean getbit(String key, long offset) {
-        return tryGetResource(jedis -> jedis.getbit(key, offset));
+        return tryGetResource(jedis -> jedis.getbit(key, offset), true);
     }
 
     @Override
@@ -4279,7 +4438,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String getrange(String key, long startOffset, long endOffset) {
-        return tryGetResource(jedis -> jedis.getrange(key, startOffset, endOffset));
+        return tryGetResource(jedis -> jedis.getrange(key, startOffset, endOffset), true);
     }
 
     @Override
@@ -4343,6 +4502,21 @@ public class DefaultJedisTemplate implements JedisTemplate {
     }
 
     @Override
+    public List<Long> increx(String key) {
+        return tryGetResource(jedis -> jedis.increx(key));
+    }
+
+    @Override
+    public List<Long> increx(String key, long increment, IncrexParams params) {
+        return tryGetResource(jedis -> jedis.increx(key, increment, params));
+    }
+
+    @Override
+    public List<Double> increx(String key, double increment, IncrexFloatParams params) {
+        return tryGetResource(jedis -> jedis.increx(key, increment, params));
+    }
+
+    @Override
     public long decr(String key) {
         return tryGetResource(jedis -> jedis.decr(key));
     }
@@ -4359,7 +4533,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public String substr(String key, int start, int end) {
-        return tryGetResource(jedis -> jedis.substr(key, start, end));
+        return tryGetResource(jedis -> jedis.substr(key, start, end), true);
     }
 
     @Override
@@ -4369,27 +4543,27 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public long bitcount(String key) {
-        return tryGetResource(jedis -> jedis.bitcount(key));
+        return tryGetResource(jedis -> jedis.bitcount(key), true);
     }
 
     @Override
     public long bitcount(String key, long start, long end) {
-        return tryGetResource(jedis -> jedis.bitcount(key, start, end));
+        return tryGetResource(jedis -> jedis.bitcount(key, start, end), true);
     }
 
     @Override
     public long bitcount(String key, long start, long end, BitCountOption option) {
-        return tryGetResource(jedis -> jedis.bitcount(key, start, end, option));
+        return tryGetResource(jedis -> jedis.bitcount(key, start, end, option), true);
     }
 
     @Override
     public long bitpos(String key, boolean value) {
-        return tryGetResource(jedis -> jedis.bitpos(key, value));
+        return tryGetResource(jedis -> jedis.bitpos(key, value), true);
     }
 
     @Override
     public long bitpos(String key, boolean value, BitPosParams params) {
-        return tryGetResource(jedis -> jedis.bitpos(key, value, params));
+        return tryGetResource(jedis -> jedis.bitpos(key, value, params), true);
     }
 
     @Override
@@ -4399,7 +4573,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public List<Long> bitfieldReadonly(String key, String... arguments) {
-        return tryGetResource(jedis -> jedis.bitfieldReadonly(key, arguments));
+        return tryGetResource(jedis -> jedis.bitfieldReadonly(key, arguments), true);
     }
 
     @Override
@@ -4409,33 +4583,36 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public LCSMatchResult lcs(String keyA, String keyB, LCSParams params) {
-        return tryGetResource(jedis -> jedis.lcs(keyA, keyB, params));
+        return tryGetResource(jedis -> jedis.lcs(keyA, keyB, params), true);
     }
 
     @Override
     public List<Object> multi(JedisMultiCallback callback) {
         return tryGetResource(jedis -> {
-            Transaction transaction = jedis.multi();
-            callback.apply(transaction);
-            return transaction.exec();
+            try (Transaction transaction = jedis.multi()) {
+                callback.apply(transaction);
+                return transaction.exec();
+            }
         });
     }
 
     @Override
     public List<Object> doInMasterPipeline(JedisPipelineCallback callback) {
         return tryGetResource(jedis -> {
-            Pipeline pipeline = jedis.pipelined();
-            callback.apply(pipeline);
-            return pipeline.syncAndReturnAll();
+            try (Pipeline pipeline = jedis.pipelined()) {
+                callback.apply(pipeline);
+                return pipeline.syncAndReturnAll();
+            }
         });
     }
 
     @Override
     public List<Object> doInSlavePipeline(JedisPipelineCallback callback) {
         return tryGetResource(jedis -> {
-            Pipeline pipeline = jedis.pipelined();
-            callback.apply(pipeline);
-            return pipeline.syncAndReturnAll();
+            try (Pipeline pipeline = jedis.pipelined()) {
+                callback.apply(pipeline);
+                return pipeline.syncAndReturnAll();
+            }
         }, true);
     }
 
@@ -4488,7 +4665,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Object fcallReadonly(byte[] name, List<byte[]> keys, List<byte[]> args) {
-        return tryGetResource(jedis -> jedis.fcallReadonly(name, keys, args));
+        return tryGetResource(jedis -> jedis.fcallReadonly(name, keys, args), true);
     }
 
     @Override
@@ -4538,7 +4715,7 @@ public class DefaultJedisTemplate implements JedisTemplate {
 
     @Override
     public Object fcallReadonly(String name, List<String> keys, List<String> args) {
-        return tryGetResource(jedis -> jedis.fcallReadonly(name, keys, args));
+        return tryGetResource(jedis -> jedis.fcallReadonly(name, keys, args), true);
     }
 
     @Override
@@ -4864,5 +5041,405 @@ public class DefaultJedisTemplate implements JedisTemplate {
     @Override
     public VectorInfo vinfo(String s) {
         return tryGetResource(jedis -> jedis.vinfo(s), true);
+    }
+
+    @Override
+    public boolean vismember(byte[] key, byte[] element) {
+        return tryGetResource(jedis -> jedis.vismember(key, element), true);
+    }
+
+    @Override
+    public boolean vismember(String key, String element) {
+        return tryGetResource(jedis -> jedis.vismember(key, element), true);
+    }
+
+    @Override
+    public String himportSet(byte[] key, HashImport hashImport, byte[]... fieldAndValue) {
+        return tryGetResource(jedis -> jedis.himportSet(key, hashImport, fieldAndValue));
+    }
+
+    @Override
+    public String himportSet(String key, HashImport hashImport, String... fieldAndValue) {
+        return tryGetResource(jedis -> jedis.himportSet(key, hashImport, fieldAndValue));
+    }
+
+    @Override
+    public long sdiffcard(byte[]... keys) {
+        return tryGetResource(jedis -> jedis.sdiffcard(keys), true);
+    }
+
+    @Override
+    public long sdiffcard(byte[] key1, byte[] key2, SDiffCardParams params) {
+        return tryGetResource(jedis -> jedis.sdiffcard(key1, key2, params), true);
+    }
+
+    @Override
+    public long sdiffcard(byte[][] keys, SDiffCardParams params) {
+        return tryGetResource(jedis -> jedis.sdiffcard(keys, params), true);
+    }
+
+    @Override
+    public long sunioncard(byte[]... keys) {
+        return tryGetResource(jedis -> jedis.sunioncard(keys), true);
+    }
+
+    @Override
+    public long sunioncard(byte[] key1, byte[] key2, SUnionCardParams params) {
+        return tryGetResource(jedis -> jedis.sunioncard(key1, key2, params), true);
+    }
+
+    @Override
+    public long sunioncard(byte[][] keys, SUnionCardParams params) {
+        return tryGetResource(jedis -> jedis.sunioncard(keys, params), true);
+    }
+
+    @Override
+    public long sdiffcard(String... keys) {
+        return tryGetResource(jedis -> jedis.sdiffcard(keys), true);
+    }
+
+    @Override
+    public long sdiffcard(List<String> keys) {
+        return tryGetResource(jedis -> jedis.sdiffcard(keys), true);
+    }
+
+    @Override
+    public long sdiffcard(String key1, String key2, SDiffCardParams params) {
+        return tryGetResource(jedis -> jedis.sdiffcard(key1, key2, params), true);
+    }
+
+    @Override
+    public long sdiffcard(List<String> keys, SDiffCardParams params) {
+        return tryGetResource(jedis -> jedis.sdiffcard(keys, params), true);
+    }
+
+    @Override
+    public long sunioncard(String... keys) {
+        return tryGetResource(jedis -> jedis.sunioncard(keys), true);
+    }
+
+    @Override
+    public long sunioncard(List<String> keys) {
+        return tryGetResource(jedis -> jedis.sunioncard(keys), true);
+    }
+
+    @Override
+    public long sunioncard(String key1, String key2, SUnionCardParams params) {
+        return tryGetResource(jedis -> jedis.sunioncard(key1, key2, params), true);
+    }
+
+    @Override
+    public long sunioncard(List<String> keys, SUnionCardParams params) {
+        return tryGetResource(jedis -> jedis.sunioncard(keys, params), true);
+    }
+
+    @Override
+    public long xnack(byte[] key, byte[] group, XNackMode mode, byte[]... ids) {
+        return tryGetResource(jedis -> jedis.xnack(key, group, mode, ids));
+    }
+
+    @Override
+    public long xnack(String key, String group, XNackMode mode, StreamEntryID... ids) {
+        return tryGetResource(jedis -> jedis.xnack(key, group, mode, ids));
+    }
+
+    @Override
+    public long arset(byte[] key, long index, byte[] value) {
+        return tryGetResource(jedis -> jedis.arset(key, index, value));
+    }
+
+    @Override
+    public long arset(byte[] key, long index, byte[]... values) {
+        return tryGetResource(jedis -> jedis.arset(key, index, values));
+    }
+
+    @Override
+    public long armset(byte[] key, Map<Long, byte[]> indexValues) {
+        return tryGetResource(jedis -> jedis.armset(key, indexValues));
+    }
+
+    @Override
+    public long arinsert(byte[] key, byte[] value) {
+        return tryGetResource(jedis -> jedis.arinsert(key, value));
+    }
+
+    @Override
+    public long arinsert(byte[] key, byte[]... values) {
+        return tryGetResource(jedis -> jedis.arinsert(key, values));
+    }
+
+    @Override
+    public long arring(byte[] key, long cap, byte[] value) {
+        return tryGetResource(jedis -> jedis.arring(key, cap, value));
+    }
+
+    @Override
+    public long arring(byte[] key, long cap, byte[]... values) {
+        return tryGetResource(jedis -> jedis.arring(key, cap, values));
+    }
+
+    @Override
+    public Long arnext(byte[] key) {
+        return tryGetResource(jedis -> jedis.arnext(key));
+    }
+
+    @Override
+    public long arseek(byte[] key, long nextIndex) {
+        return tryGetResource(jedis -> jedis.arseek(key, nextIndex));
+    }
+
+    @Override
+    public byte[] arget(byte[] key, long index) {
+        return tryGetResource(jedis -> jedis.arget(key, index), true);
+    }
+
+    @Override
+    public List<byte[]> armget(byte[] key, long... indices) {
+        return tryGetResource(jedis -> jedis.armget(key, indices), true);
+    }
+
+    @Override
+    public List<byte[]> argetrange(byte[] key, long start, long end) {
+        return tryGetResource(jedis -> jedis.argetrange(key, start, end), true);
+    }
+
+    @Override
+    public List<byte[]> arlastitems(byte[] key, long count) {
+        return tryGetResource(jedis -> jedis.arlastitems(key, count), true);
+    }
+
+    @Override
+    public List<byte[]> arlastitems(byte[] key, long count, boolean reverse) {
+        return tryGetResource(jedis -> jedis.arlastitems(key, count, reverse), true);
+    }
+
+    @Override
+    public long ardel(byte[] key, long index) {
+        return tryGetResource(jedis -> jedis.ardel(key, index));
+    }
+
+    @Override
+    public long ardel(byte[] key, long... indices) {
+        return tryGetResource(jedis -> jedis.ardel(key, indices));
+    }
+
+    @Override
+    public long ardelrange(byte[] key, long start, long end) {
+        return tryGetResource(jedis -> jedis.ardelrange(key, start, end));
+    }
+
+    @Override
+    public long ardelrange(byte[] key, LongRange... ranges) {
+        return tryGetResource(jedis -> jedis.ardelrange(key, ranges));
+    }
+
+    @Override
+    public long arlen(byte[] key) {
+        return tryGetResource(jedis -> jedis.arlen(key), true);
+    }
+
+    @Override
+    public long arcount(byte[] key) {
+        return tryGetResource(jedis -> jedis.arcount(key), true);
+    }
+
+    @Override
+    public ArrayInfo arinfo(byte[] key) {
+        return tryGetResource(jedis -> jedis.arinfo(key), true);
+    }
+
+    @Override
+    public ArrayFullInfo arinfoFull(byte[] key) {
+        return tryGetResource(jedis -> jedis.arinfoFull(key), true);
+    }
+
+    @Override
+    public List<Long> argrep(byte[] key, ArgrepParams params) {
+        return tryGetResource(jedis -> jedis.argrep(key, params), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, byte[]>> argrepWithValues(byte[] key, ArgrepParams params) {
+        return tryGetResource(jedis -> jedis.argrepWithValues(key, params), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, byte[]>> arscan(byte[] key, long cursor, long count) {
+        return tryGetResource(jedis -> jedis.arscan(key, cursor, count), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, byte[]>> arscan(byte[] key, long cursor, long count, long end) {
+        return tryGetResource(jedis -> jedis.arscan(key, cursor, count, end), true);
+    }
+
+    @Override
+    public long aropBitwise(byte[] key, long start, long end, ArrayBitwise op) {
+        return tryGetResource(jedis -> jedis.aropBitwise(key, start, end, op), true);
+    }
+
+    @Override
+    public byte[] aropAggregate(byte[] key, long start, long end, ArrayAggregate op) {
+        return tryGetResource(jedis -> jedis.aropAggregate(key, start, end, op), true);
+    }
+
+    @Override
+    public long aropCount(byte[] key, long start, long end) {
+        return tryGetResource(jedis -> jedis.aropCount(key, start, end), true);
+    }
+
+    @Override
+    public long aropCount(byte[] key, long start, long end, byte[] pattern) {
+        return tryGetResource(jedis -> jedis.aropCount(key, start, end, pattern), true);
+    }
+
+    @Override
+    public long arset(String key, long index, String value) {
+        return tryGetResource(jedis -> jedis.arset(key, index, value));
+    }
+
+    @Override
+    public long arset(String key, long index, String... values) {
+        return tryGetResource(jedis -> jedis.arset(key, index, values));
+    }
+
+    @Override
+    public long armset(String key, Map<Long, String> indexValues) {
+        return tryGetResource(jedis -> jedis.armset(key, indexValues));
+    }
+
+    @Override
+    public long arinsert(String key, String value) {
+        return tryGetResource(jedis -> jedis.arinsert(key, value));
+    }
+
+    @Override
+    public long arinsert(String key, String... values) {
+        return tryGetResource(jedis -> jedis.arinsert(key, values));
+    }
+
+    @Override
+    public long arring(String key, long cap, String value) {
+        return tryGetResource(jedis -> jedis.arring(key, cap, value));
+    }
+
+    @Override
+    public long arring(String key, long cap, String... values) {
+        return tryGetResource(jedis -> jedis.arring(key, cap, values));
+    }
+
+    @Override
+    public Long arnext(String key) {
+        return tryGetResource(jedis -> jedis.arnext(key));
+    }
+
+    @Override
+    public long arseek(String key, long nextIndex) {
+        return tryGetResource(jedis -> jedis.arseek(key, nextIndex));
+    }
+
+    @Override
+    public String arget(String key, long index) {
+        return tryGetResource(jedis -> jedis.arget(key, index), true);
+    }
+
+    @Override
+    public List<String> armget(String key, long... indices) {
+        return tryGetResource(jedis -> jedis.armget(key, indices), true);
+    }
+
+    @Override
+    public List<String> argetrange(String key, long start, long end) {
+        return tryGetResource(jedis -> jedis.argetrange(key, start, end), true);
+    }
+
+    @Override
+    public List<String> arlastitems(String key, long count) {
+        return tryGetResource(jedis -> jedis.arlastitems(key, count), true);
+    }
+
+    @Override
+    public List<String> arlastitems(String key, long count, boolean reverse) {
+        return tryGetResource(jedis -> jedis.arlastitems(key, count, reverse), true);
+    }
+
+    @Override
+    public long ardel(String key, long index) {
+        return tryGetResource(jedis -> jedis.ardel(key, index));
+    }
+
+    @Override
+    public long ardel(String key, long... indices) {
+        return tryGetResource(jedis -> jedis.ardel(key, indices));
+    }
+
+    @Override
+    public long ardelrange(String key, long start, long end) {
+        return tryGetResource(jedis -> jedis.ardelrange(key, start, end));
+    }
+
+    @Override
+    public long ardelrange(String key, LongRange... ranges) {
+        return tryGetResource(jedis -> jedis.ardelrange(key, ranges));
+    }
+
+    @Override
+    public long arlen(String key) {
+        return tryGetResource(jedis -> jedis.arlen(key), true);
+    }
+
+    @Override
+    public long arcount(String key) {
+        return tryGetResource(jedis -> jedis.arcount(key), true);
+    }
+
+    @Override
+    public ArrayInfo arinfo(String key) {
+        return tryGetResource(jedis -> jedis.arinfo(key), true);
+    }
+
+    @Override
+    public ArrayFullInfo arinfoFull(String key) {
+        return tryGetResource(jedis -> jedis.arinfoFull(key), true);
+    }
+
+    @Override
+    public List<Long> argrep(String key, ArgrepParams params) {
+        return tryGetResource(jedis -> jedis.argrep(key, params), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, String>> argrepWithValues(String key, ArgrepParams params) {
+        return tryGetResource(jedis -> jedis.argrepWithValues(key, params), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, String>> arscan(String key, long cursor, long count) {
+        return tryGetResource(jedis -> jedis.arscan(key, cursor, count), true);
+    }
+
+    @Override
+    public List<KeyValue<Long, String>> arscan(String key, long cursor, long count, long end) {
+        return tryGetResource(jedis -> jedis.arscan(key, cursor, count, end), true);
+    }
+
+    @Override
+    public long aropBitwise(String key, long start, long end, ArrayBitwise op) {
+        return tryGetResource(jedis -> jedis.aropBitwise(key, start, end, op), true);
+    }
+
+    @Override
+    public String aropAggregate(String key, long start, long end, ArrayAggregate op) {
+        return tryGetResource(jedis -> jedis.aropAggregate(key, start, end, op), true);
+    }
+
+    @Override
+    public long aropCount(String key, long start, long end) {
+        return tryGetResource(jedis -> jedis.aropCount(key, start, end), true);
+    }
+
+    @Override
+    public long aropCount(String key, long start, long end, String pattern) {
+        return tryGetResource(jedis -> jedis.aropCount(key, start, end, pattern), true);
     }
 }

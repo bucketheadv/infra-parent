@@ -1,4 +1,4 @@
-package io.infra.structure.redis.replication.core;
+package io.infra.structure.redis.replication.topology;
 
 import io.infra.structure.redis.constants.LoadBalanceEnum;
 import io.infra.structure.redis.properties.RedisTemplateConfig;
@@ -76,6 +76,22 @@ public class RedisTemplateTopology {
     public List<RedisEndpoint> getReplicaEndpoints() {
         List<RedisEndpoint> result = new ArrayList<>();
         for (RedisNodeGroup nodeGroup : nodeGroups) {
+            result.addAll(nodeGroup.getReadableReplicas());
+        }
+        return result;
+    }
+
+    /**
+     * 获取拓扑内全部节点端点列表（含主节点与从节点）。
+     *
+     * @return 全部端点列表
+     */
+    public List<RedisEndpoint> getAllEndpoints() {
+        List<RedisEndpoint> result = new ArrayList<>();
+        for (RedisNodeGroup nodeGroup : nodeGroups) {
+            if (nodeGroup.getMaster() != null) {
+                result.add(nodeGroup.getMaster());
+            }
             result.addAll(nodeGroup.getReadableReplicas());
         }
         return result;

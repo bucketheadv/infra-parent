@@ -1,5 +1,6 @@
 package io.infra.structure.redis.properties;
 
+import io.infra.structure.redis.constants.LoadBalanceEnum;
 import lombok.Data;
 
 /**
@@ -17,9 +18,17 @@ public class RedisProperties {
      */
     private int port = 6379;
     /**
+     * Redis 6+ ACL 用户名（可选）
+     */
+    private String username;
+    /**
      * 密码
      */
     private String password;
+    /**
+     * 是否启用 SSL/TLS 连接
+     */
+    private boolean ssl = false;
     /**
      * 数据库
      */
@@ -87,4 +96,9 @@ public class RedisProperties {
      * jmx基本名称
      */
     private String jmxNameBase;
+
+    /**
+     * 节点负载均衡权重（最小为 1，用于 {@link LoadBalanceEnum#weight_round_robin} 模式，默认 1）
+     */
+    private int weight = 1;
 }
