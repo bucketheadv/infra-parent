@@ -77,25 +77,30 @@ log:
 
 ## PolyLog 日志流
 
-在类或方法上标注 `@PolyLog`，其中通过 `LogContext.instance().log()` 收集的日志会按前缀归入同一条日志流，在 `flush()` 时统一输出。
+在类或方法上标注 `@PolyLog`，由 AOP 基于单栈 `ThreadLocal<Deque<PolyLogBuilder>>` 管理日志流生命周期，在最外层（或 `REQUIRES_NEW` 独立流）退出时统一输出：
 
 ```kotlin
-@PolyLog("order")
+@PolyLog(value = "order", logResult = true)
 class OrderService {
-    fun create() {
-        val ctx = LogContext.instance()
-        ctx.log("开始创建订单")
-        // ... 业务逻辑
-        ctx.flush()
+    fun create(orderId: Long): BooleanPair<Long> {
+        LogContext.instance()
+            .appendLog("开始创建订单 orderId=%d", orderId)
+            .appendLogOriginData("channel", "app")
+        return BooleanPair.ok("创建成功", orderId)
     }
 }
 ```
 
-支持 `REQUIRED`（默认，复用外层日志流）与 `REQUIRES_NEW`（新开独立日志流，结束时立即 flush）两种传播策略。
+- 传播策略：`REQUIRED`（默认，复用外层日志流）与 `REQUIRES_NEW`（压栈新开独立日志流，结束时立即输出并恢复外层）
+- 返回值记录：`logResult = true`（默认）且方法返回 `BooleanPair<T>` 时自动追加 `结果(...)`，可通过 `logResult = false` 关闭
+- 异常处理：切面自动追加 `异常(...)` 并以 `ERROR` 级别输出完整异常堆栈
+- 链式追加：支持 `appendLog`、`appendLogNoBlank`、`appendLogIf`、`appendLogOriginData`、`withException`、`log`
 
 ## 相关类
 
+- `io.infra.structure.core.support.BooleanPair`
 - `io.infra.structure.logging.autoconfiguration.InfraLoggingAutoConfiguration`
 - `io.infra.structure.logging.LogContext`
 - `io.infra.structure.logging.PolyLog`
+- `io.infra.structure.logging.PolyLogBuilder`
 - `io.infra.structure.logging.aspect.PolyLogAspect`

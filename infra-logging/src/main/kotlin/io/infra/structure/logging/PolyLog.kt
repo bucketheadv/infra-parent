@@ -1,32 +1,35 @@
 package io.infra.structure.logging
 
 /**
- * PolyLog 注解，用于配置日志流的前缀与传播行为。
+ * PolyLog 注解，用于配置日志流名称、传播策略与返回值日志开关。
  *
- * 可以用于类或方法上。带该注解的类或方法中调用 `LogContext.instance().log()` 收集的日志，
- * 会按传播规则归入同一条日志流输出。
+ * 可标注在类或方法上，由 AOP 自动管理日志上下文生命周期；
+ * 方法体内通过 `LogContext.instance().appendLog(...)` 或 `log(...)` 收集的日志，
+ * 会按传播策略归入同一条日志流并在最外层（或独立日志流）结束时统一输出。
  *
  * @author sven
- * @property value 日志前缀，用于标识日志流
- * @property propagation 日志流传播策略，类似事务传播：
- *   - [PolyLogPropagation.REQUIRED]：外层已有 LogContext 时复用同一日志流（默认）
- *   - [PolyLogPropagation.REQUIRES_NEW]：无论外层是否已有 LogContext，都新开一条独立日志流，
- *     方法结束后立即 flush，随后恢复外层日志流
+ * @property value 日志名称（对应 DbeatLog.logName），可为空
+ * @property propagation 日志流传播策略：
+ *   - [PolyLogPropagation.REQUIRED]：已有日志上下文时复用，否则新建（默认）
+ *   - [PolyLogPropagation.REQUIRES_NEW]：始终新建独立日志流，结束时立即输出并恢复外层上下文
+ * @property logResult 当方法返回 `BooleanPair` 时，是否自动将返回值追加到日志（默认开启）
  */
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.RUNTIME)
+@MustBeDocumented
 annotation class PolyLog(
     val value: String = "",
-    val propagation: PolyLogPropagation = PolyLogPropagation.REQUIRED
+    val propagation: PolyLogPropagation = PolyLogPropagation.REQUIRED,
+    val logResult: Boolean = true
 )
 
 /**
  * PolyLog 日志流的传播策略。
  */
 enum class PolyLogPropagation {
-    /** 外层已有 LogContext 时复用同一日志流（默认，等同事务的 REQUIRED）。 */
+    /** 外层已有日志上下文时复用同一日志流，否则新建（默认）。 */
     REQUIRED,
 
-    /** 新开一条独立日志流，结束时立即 flush 并恢复外层日志流（等同事务的 REQUIRES_NEW）。 */
+    /** 始终新建独立日志流，结束时立即输出并恢复外层日志流。 */
     REQUIRES_NEW
 }
