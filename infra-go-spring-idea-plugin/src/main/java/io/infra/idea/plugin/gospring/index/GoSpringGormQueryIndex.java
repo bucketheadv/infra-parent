@@ -300,7 +300,7 @@ public final class GoSpringGormQueryIndex {
                     if (split > 0) {
                         String fieldName = fieldPrefix.substring(0, split).trim();
                         if (!fieldName.isBlank()) {
-                            String columnName = fieldName;
+                            String columnName = defaultColumnName(fieldName);
                             PsiElement tagLiteralAnchor = null;
                             if (backtickStart > 0) {
                                 int backtickEnd = line.indexOf('`', backtickStart + 1);
@@ -411,7 +411,12 @@ public final class GoSpringGormQueryIndex {
                 continue;
             }
             for (GoSpringGormFieldDefinition field : fields) {
-                for (TextRange range : findColumnRanges(content, field.getColumnName())) {
+                Set<TextRange> ranges = new LinkedHashSet<>(findColumnRanges(content, field.getColumnName()));
+                // 同时支持 Go 字段名（忽略大小写）；与实际列名冲突时优先解析列名。
+                if (!model.fieldByStructAndColumn.containsKey(key(context.structName, field.getFieldName()))) {
+                    ranges.addAll(findColumnRanges(content, field.getFieldName()));
+                }
+                for (TextRange range : ranges) {
                     GoSpringGormQueryUsage usage = new GoSpringGormQueryUsage(
                             context.methodName,
                             context.structName,
@@ -555,6 +560,14 @@ public final class GoSpringGormQueryIndex {
             ranges.add(TextRange.from(matcher.start(1), matcher.end(1) - matcher.start(1)));
         }
         return ranges;
+    }
+
+    /** 未显式设置 column 时使用下划线列名，并保留 ID、URL 等连续大写缩写。 */
+    private static @NotNull String defaultColumnName(String fieldName) {
+        return fieldName
+                .replaceAll("([A-Z]+)([A-Z][a-z])", "$1_$2")
+                .replaceAll("([a-z0-9])([A-Z])", "$1_$2")
+                .toLowerCase(Locale.ROOT);
     }
 
     private static @Nullable String extractGormColumn(String tagContent) {

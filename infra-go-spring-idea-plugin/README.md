@@ -8,6 +8,7 @@
 - 在 Go 结构体 tag 的 `value:"${config.key}"`、`value:"${config.key:=default}"` 中跳转到 `app.properties` / `app.yml`
 - 校验 Go 结构体 tag 中的 `gorm:"..."` 写法，语法不符合规范时直接标红
 - 对 `gorm:"type:..."` 的值做额外校验，并提供常见 GORM/SQL 类型输入联想
+- 从 GORM 查询字符串中的列名或字段名跳转到结构体字段：列名优先使用 `gorm:"column:..."`，未指定时使用默认下划线列名；同时兼容忽略大小写的 Go 字段名（如 `room_id`、`roomId`、`RoomID` 均可跳转到 `RoomID`），名称冲突时优先匹配实际列名
 - 从 `Provide(...).Name("beanName")` 反向跳转到所有匹配的 `autowire` 使用位置
 - 从 `app.properties` / `app.yml` 的配置键反向跳转到所有匹配的 `value` 使用位置
 
