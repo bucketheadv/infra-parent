@@ -7,11 +7,12 @@ import io.infra.structure.schedule.properties.InfraScheduleProperties
 import io.infra.structure.schedule.web.ScheduleWebPaths
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.DisposableBean
+import org.springframework.beans.factory.InitializingBean
 import org.springframework.http.MediaType
-import org.springframework.http.client.SimpleClientHttpRequestFactory
-import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientResponseException
+import java.net.http.HttpClient
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
@@ -28,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ScheduleLogReporter(
     private val properties: InfraScheduleProperties
-) : ScheduleLogAppender, DisposableBean {
+) : ScheduleLogAppender, InitializingBean, DisposableBean {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val callbackExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "infra-schedule-log-callback").apply { isDaemon = true }
@@ -55,11 +56,14 @@ class ScheduleLogReporter(
     private val adminBaseUrl = requireNotNull(properties.executor.adminAddress?.takeIf { it.isNotBlank() }) {
         "执行器必须配置 infra.schedule.executor.admin-address，调度状态统一由 MySQL 调度中心维护"
     }.removeSuffix("/")
+    private val httpClient: HttpClient = HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofMillis(properties.executor.connectTimeoutMillis.coerceAtLeast(1L)))
+        .build()
     private val client = RestClient.builder()
             .baseUrl(adminBaseUrl)
-            .requestFactory(SimpleClientHttpRequestFactory().apply {
-                setConnectTimeout(Duration.ofMillis(properties.executor.connectTimeoutMillis))
-                setReadTimeout(Duration.ofMillis(minOf(properties.executor.readTimeoutMillis, 5_000L)))
+            .requestFactory(JdkClientHttpRequestFactory(httpClient).apply {
+                setReadTimeout(Duration.ofMillis(minOf(properties.executor.readTimeoutMillis, 5_000L).coerceAtLeast(1L)))
             })
             .build()
 
@@ -134,11 +138,25 @@ class ScheduleLogReporter(
         }
     }
 
-    /** 定时刷出缓冲，降低对调度中心的请求频率。 */
-    @Scheduled(fixedDelayString = $$"${infra.schedule.executor.handle-log-flush-millis:500}")
+    override fun afterPropertiesSet() {
+        val intervalMillis = properties.executor.handleLogFlushMillis.coerceAtLeast(100L)
+        // 使用自有守护调度器定时刷写，避免业务应用 Spring @Scheduled 单线程池阻塞饿死终态保底重投。
+        callbackExecutor.scheduleWithFixedDelay(
+            { flushAll() },
+            intervalMillis,
+            intervalMillis,
+            TimeUnit.MILLISECONDS
+        )
+    }
+
+    /** 定时刷出缓冲与终态保底缓存，降低对调度中心的请求频率。 */
     fun flushAll() {
-        buffers.keys.toList().forEach(::requestFlush)
-        drainPendingFinishes()
+        runCatching {
+            buffers.keys.toList().forEach(::requestFlush)
+            drainPendingFinishes()
+        }.onFailure { exception ->
+            logger.warn("定时刷写执行日志与终态回调异常: {}", exception.message)
+        }
     }
 
     /** 通知调度中心：该日志已离开队列、开始执行 handler（QUEUED → RUNNING）。 */
@@ -179,9 +197,17 @@ class ScheduleLogReporter(
     }
 
     override fun destroy() {
-        // Spring 停机阶段允许有限同步刷写，运行中的 Handler 不会走到这里。
-        buffers.keys.toList().forEach(::flushSynchronously)
         callbackExecutor.shutdownNow()
+        try {
+            // Spring 停机阶段在有限时间预算内尽力刷出缓冲；若 Admin 已不可达立即中止，避免串行撞满读超时。
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_FLUSH_BUDGET_MILLIS)
+            for (logId in buffers.keys.toList()) {
+                if (System.nanoTime() >= deadlineNanos) break
+                if (!flushSynchronously(logId)) break
+            }
+        } finally {
+            runCatching { httpClient.shutdownNow() }
+        }
     }
 
     companion object {
@@ -190,6 +216,7 @@ class ScheduleLogReporter(
         private const val CALLBACK_RETRY_DELAY_MILLIS = 500L
         private const val FINISH_FLUSH_MAX_ATTEMPTS = 3
         private const val RESERVED_STATUS_CALLBACKS = 100
+        private const val SHUTDOWN_FLUSH_BUDGET_MILLIS = 2_000L
 
         /** 将执行器回调结果映射为持久化的日志终态。 */
         fun finishStatus(request: LogFinishRequest): ExecutionStatus = when {

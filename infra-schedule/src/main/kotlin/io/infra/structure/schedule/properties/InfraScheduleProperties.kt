@@ -15,9 +15,9 @@ class InfraScheduleProperties {
     var dispatchBatchSize: Int = 100
     /** 单轮扫描最多领取的页数，避免到期任务过多时长期占用调度线程。 */
     var dispatchMaxPages: Int = 10
-    /** 用于编排任务执行的最大并发工作线程数。 */
+    /** 用于编排任务执行的基础并发工作线程数配置。 */
     var workerThreads: Int = 8
-    /** 工作线程已满时允许在内存中等待的触发数量，超过后由 Outbox 留待后续重试。 */
+    /** 与 [workerThreads] 取较大值作为无队列有界虚拟线程池的最大并发上限，满载时立即拒绝并退回 Outbox。 */
     var workerQueueCapacity: Int = 1_000
     /** 当前调度节点标识前缀；集群部署时应配置为稳定且互不重复的值，实际租约 owner 会追加进程随机 token。 */
     var schedulerId: String = "schedule-${UUID.randomUUID()}"
@@ -32,6 +32,14 @@ class InfraScheduleProperties {
     var maxExecutionMillis: Long = 3_600_000
     /** COVER_EARLY 等待旧执行线程确认退出的最长时间（毫秒）。 */
     var coverEarlyWaitMillis: Long = 5_000
+    /** 执行器 JobThread 连续空闲超过该时长后自动退出释放线程（毫秒），0 表示常驻不回收。 */
+    var idleJobThreadTimeoutMillis: Long = 300_000
+    /** 单条 Outbox 最大投递尝试次数，超过后终止重试并写入失败日志；0 表示不按次数限制。 */
+    var outboxMaxAttempts: Int = 10
+    /** 单条 Outbox 从创建起最长允许重试存活时长（毫秒），超时后终止重试；0 表示不按时长限制。 */
+    var outboxMaxAgeMillis: Long = 3_600_000
+    /** 执行器探活持续不可达时，活跃日志允许兜底回收的最长等待时长（毫秒），0 表示不兜底回收。 */
+    var unreachableLogReapMillis: Long = 3_600_000
     /** 已结束执行日志保留时间（毫秒），0 表示不自动清理。 */
     var executionLogRetentionMillis: Long = 2_592_000_000L
     /** 单轮历史日志清理条数。 */
@@ -73,6 +81,8 @@ class InfraScheduleProperties {
         var heartbeatTimeoutMillis: Long = 30_000
         /** 执行器在调度中心暂不可用时，内存中最多缓冲的业务日志行数。 */
         var handleLogMaxBufferedLines: Int = 20_000
+        /** 执行器定时刷出业务日志及终态保底重试的间隔（毫秒）。 */
+        var handleLogFlushMillis: Long = 500
     }
 
     /** 管理端接口安全开关。 */

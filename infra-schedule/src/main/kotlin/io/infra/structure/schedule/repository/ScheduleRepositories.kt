@@ -32,6 +32,8 @@ interface ScheduleJobRepository {
     fun claimDueJobs(now: Long, limit: Int, leaseMillis: Long, owner: String): List<ScheduleJob>
     /** 仅释放当前 [owner] 的租约。 */
     fun releaseClaim(id: Long, owner: String)
+    /** 仅在当前 [owner] 持有有效租约时停用无后续触发时间的任务，避免毒丸任务无限循环打断调度。 */
+    fun disableIfClaimed(id: Long, owner: String, updateTime: Long): Boolean
     /** 仅推进调度进度字段；仅当前租约持有者能成功。 */
     fun completeSchedule(id: Long, owner: String, lastTriggerAt: Long, nextTriggerAt: Long, updateTime: Long): Boolean
     /** 在同一 MySQL 事务中推进调度进度并插入可靠触发 Outbox。 */
@@ -133,6 +135,8 @@ interface ScheduleTriggerOutboxRepository {
      * 该时间存入 PENDING Outbox 的 claim_until，用于抑制执行器网络异常时的高频重复投递。
      */
     fun releaseForRetry(id: Long, owner: String, claimToken: String, error: String, retryAt: Long): Boolean
+    /** 超过最大重试次数或存活时长后终止 Outbox，防止死信记录永久霸占扫描队列。 */
+    fun markExhausted(id: Long, owner: String, claimToken: String, error: String, now: Long): Boolean
     /** 取消指定任务尚未投递的触发；删除任务时 [includeManual] 同时撤销手动触发。 */
     fun cancelPendingByJobId(jobId: Long, now: Long, includeManual: Boolean = false): Int
     /** 分批清理已投递或已取消的历史 Outbox 记录。 */
@@ -151,6 +155,8 @@ interface ExecutorHeartbeatRepository {
     fun updateStatus(id: Long, status: ExecutorStatus): Boolean
     fun markOffline(executorGroup: String, address: String? = null): Boolean
     fun listRoutableAddresses(executorId: Long, now: Long, timeoutMillis: Long): List<String>
+    /** 判断指定目标地址当前是否仍属于任一已启用且活跃的执行器，用于失联僵尸日志的兜底回收判断。 */
+    fun isAddressAlive(address: String, now: Long, timeoutMillis: Long): Boolean = true
     /** 仅当没有任务引用该执行器时删除，避免并发创建任务形成孤儿引用。 */
     fun deleteIfUnreferenced(id: Long): Boolean
 }

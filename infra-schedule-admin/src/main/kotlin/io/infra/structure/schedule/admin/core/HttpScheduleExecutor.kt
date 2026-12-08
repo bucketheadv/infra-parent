@@ -10,11 +10,14 @@ import io.infra.structure.schedule.model.JobExecutionResult
 import io.infra.structure.schedule.web.ScheduleWebPaths
 import org.slf4j.LoggerFactory
 import org.springframework.http.MediaType
-import org.springframework.http.client.SimpleClientHttpRequestFactory
+import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestClientResponseException
+import org.springframework.beans.factory.DisposableBean
+import java.net.http.HttpClient
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 通过执行器 HTTP 协议执行任务的客户端实现。 */
 class HttpScheduleExecutor(
@@ -23,21 +26,27 @@ class HttpScheduleExecutor(
     private val address: String,
     private val accessToken: String?,
     private val connectTimeoutMillis: Long,
-    private val readTimeoutMillis: Long
+    private val readTimeoutMillis: Long,
+    private val httpClient: HttpClient = newSharedHttpClient(connectTimeoutMillis),
+    private val isShuttingDown: () -> Boolean = { false }
 ) : ScheduleExecutor {
     override fun execute(context: JobExecutionContext): JobExecutionResult = try {
-        // /run 是同步协议；网络读超时不能早于调度器为本次任务设定的执行上限，
-        // 否则任务仍在执行器运行时会被误判失败并按重试策略重复投递。
-        val effectiveReadTimeout = maxOf(
-            readTimeoutMillis,
-            context.executionTimeoutMillis.coerceAtMost(Long.MAX_VALUE - HTTP_TIMEOUT_BUFFER_MILLIS) + HTTP_TIMEOUT_BUFFER_MILLIS
-        )
+        // /run 是同步协议；网络读超时不能早于调度器为本次任务设定的执行上限。
+        // 使用 JDK 21 原生 HttpClient（JdkClientHttpRequestFactory）：对虚拟线程友好且支持 Future.cancel(true) 立即中断阻塞读；
+        // 当任务明确不限制超时（executionTimeoutMillis <= 0，如常驻任务）时，不设置 readTimeout（保持 null，避免 HttpRequest.Builder.timeout(ZERO) 抛异常）。
+        val requestFactory = JdkClientHttpRequestFactory(httpClient)
+        if (context.executionTimeoutMillis > 0L) {
+            val effectiveReadTimeout = Duration.ofMillis(
+                maxOf(
+                    readTimeoutMillis.coerceAtLeast(1L),
+                    context.executionTimeoutMillis.coerceAtMost(Long.MAX_VALUE - HTTP_TIMEOUT_BUFFER_MILLIS) + HTTP_TIMEOUT_BUFFER_MILLIS
+                )
+            )
+            requestFactory.setReadTimeout(effectiveReadTimeout)
+        }
         val client = RestClient.builder()
             .baseUrl(address.removeSuffix("/"))
-            .requestFactory(SimpleClientHttpRequestFactory().apply {
-                setConnectTimeout(Duration.ofMillis(connectTimeoutMillis))
-                setReadTimeout(Duration.ofMillis(effectiveReadTimeout))
-            })
+            .requestFactory(requestFactory)
             .build()
         val request = client.post()
             .uri(ScheduleWebPaths.EXECUTOR_RUN)
@@ -50,8 +59,11 @@ class HttpScheduleExecutor(
             .body(JobExecutionResult::class.java)
             ?: JobExecutionResult.failure("执行器未返回执行结果: $address")
     } catch (exception: Exception) {
-        if (exception is InterruptedException ||
-            exception.cause is InterruptedException ||
+        // 调度中心自身停机时强制关闭 HttpClient，绝不能把远端仍在运行的常驻任务误判为 cancelled。
+        if (isShuttingDown()) {
+            return JobExecutionResult.failure("调度中心正在停机，保留执行状态待接管", uncertain = true)
+        }
+        if (generateSequence(exception as Throwable) { it.cause }.any { it is InterruptedException } ||
             Thread.currentThread().isInterrupted
         ) {
             Thread.currentThread().interrupt()
@@ -91,17 +103,27 @@ class HttpScheduleExecutor(
     private companion object {
         /** 为执行器完成最终日志回调预留的网络缓冲。 */
         const val HTTP_TIMEOUT_BUFFER_MILLIS = 5_000L
+
+        internal fun newSharedHttpClient(connectTimeoutMillis: Long): HttpClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofMillis(connectTimeoutMillis.coerceAtLeast(1L)))
+            .build()
     }
 }
 
-/** 创建使用统一共享令牌的 HTTP 执行器。 */
+/** 创建使用统一共享令牌与共享连接池的 HTTP 执行器。 */
 class HttpScheduleExecutorClientFactory(
     private val accessToken: String?,
     private val authenticationEnabled: Boolean,
     private val connectTimeoutMillis: Long,
     private val readTimeoutMillis: Long
-) : ScheduleExecutorClientFactory {
+) : ScheduleExecutorClientFactory, DisposableBean {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val shuttingDown = AtomicBoolean(false)
+    private val httpClient: HttpClient = HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofMillis(connectTimeoutMillis.coerceAtLeast(1L)))
+        .build()
 
     override fun create(heartbeat: ExecutorHeartbeat): ScheduleExecutor? {
         val address = ExecutorAddresses.normalizeHttpBaseUrl(heartbeat.address)
@@ -129,7 +151,15 @@ class HttpScheduleExecutorClientFactory(
             address,
             token,
             connectTimeoutMillis,
-            readTimeoutMillis
+            readTimeoutMillis,
+            httpClient,
+            shuttingDown::get
         )
+    }
+
+    override fun destroy() {
+        shuttingDown.set(true)
+        // 使用 shutdownNow 立即取消阻塞读并释放 Selector，避免常驻任务无限读超时卡死优雅停机。
+        httpClient.shutdownNow()
     }
 }

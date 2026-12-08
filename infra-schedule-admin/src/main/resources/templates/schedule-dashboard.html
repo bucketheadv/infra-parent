@@ -108,7 +108,7 @@
             </label>
             <label>路由策略<select id="route-strategy" name="routeStrategy">
                 <option value="FAILOVER" selected>故障转移</option>
-                <option value="BUSYOVER">忙碌转移</option>
+                <option value="BUSY_OVER">忙碌转移</option>
                 <option value="FIRST">第一个</option>
                 <option value="LAST">最后一个</option>
                 <option value="ROUND">轮询</option>
@@ -124,6 +124,7 @@
             <label>超时（秒，0 不限制）<input id="timeout-seconds" name="timeoutSeconds" type="number" min="0" value="0"></label>
             <label class="full-width">任务参数<textarea id="parameters" name="parameters" rows="3" placeholder="传递给任务处理器的原始参数"></textarea></label>
         </div>
+        <div class="form-warning" id="resident-warning" role="status" hidden></div>
         <p class="form-error" id="form-error" role="alert"></p>
         <div class="dialog-actions"><button class="secondary-button" type="button" data-close-dialog>取消</button><button class="primary-button" type="submit" id="submit-job-button">创建任务</button></div>
     </form>

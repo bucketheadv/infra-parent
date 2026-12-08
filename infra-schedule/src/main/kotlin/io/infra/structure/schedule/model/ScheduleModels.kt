@@ -33,7 +33,7 @@ enum class BlockStrategy {
 
 /**
  * 路由策略（对齐 xxl-job `ExecutorRouteStrategyEnum`）。
- * 旧库值 `ROUND_ROBIN` / `BROADCAST` 读取时兼容映射为 [ROUND] / [SHARDING_BROADCAST]。
+ * 旧库值 `ROUND_ROBIN` / `BROADCAST` / `BUSYOVER` 读取时兼容映射为 [ROUND] / [SHARDING_BROADCAST] / [BUSY_OVER]。
  */
 enum class RouteStrategy {
     /** 按稳定排序选择第一个可用地址。 */
@@ -53,7 +53,7 @@ enum class RouteStrategy {
     /** 故障转移：按序探活，选第一个心跳成功的节点 */
     FAILOVER,
     /** 忙碌转移：按序空闲检测，选第一个空闲节点 */
-    BUSYOVER,
+    BUSY_OVER,
     /** 分片广播 */
     SHARDING_BROADCAST;
 
@@ -61,10 +61,11 @@ enum class RouteStrategy {
         /** 解析路由策略，兼容历史枚举名。 */
         @JvmStatic
         @JsonCreator
-        fun parse(raw: String): RouteStrategy = when (raw) {
+        fun parse(raw: String): RouteStrategy = when (val normalized = raw.trim().uppercase()) {
             "ROUND_ROBIN" -> ROUND
             "BROADCAST" -> SHARDING_BROADCAST
-            else -> valueOf(raw)
+            "BUSYOVER" -> BUSY_OVER
+            else -> valueOf(normalized)
         }
     }
 }

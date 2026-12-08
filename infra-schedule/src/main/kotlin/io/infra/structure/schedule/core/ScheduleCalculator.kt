@@ -7,6 +7,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
+/** 表示任务的 Cron 表达式已没有未来的触发时间。 */
+class NoNextTriggerException(message: String) : IllegalStateException(message)
+
 object ScheduleCalculator {
     /** 校验触发配置和执行策略中的所有范围约束。 */
     fun validate(job: ScheduleJob) {
@@ -25,18 +28,30 @@ object ScheduleCalculator {
     fun nextTriggerAt(job: ScheduleJob, from: Long): Long = when (job.scheduleType) {
         ScheduleType.CRON -> CronExpression.parse(requireNotNull(job.cron)).next(
             ZonedDateTime.ofInstant(Instant.ofEpochMilli(from), ZoneId.systemDefault())
-        )?.toInstant()?.toEpochMilli() ?: error("Cron 表达式没有下一次执行时间")
-        ScheduleType.FIXED_RATE -> from + requireNotNull(job.fixedRateMillis)
+        )?.toInstant()?.toEpochMilli() ?: throw NoNextTriggerException("Cron 表达式没有下一次执行时间: ${job.cron}")
+        ScheduleType.FIXED_RATE -> {
+            val interval = requireNotNull(job.fixedRateMillis) { "固定间隔任务缺少间隔配置" }
+            require(interval > 0) { "固定间隔必须大于 0: $interval" }
+            from + interval
+        }
     }
 
     /**
      * 计算严格晚于 [now] 的下一次触发时间。
-     * 固定间隔任务会跳过停机期间错过的周期，防止恢复后集中补偿执行。
+     * 固定间隔与 Cron 均以 O(1) 方式跳过停机期间错过的周期，避免长时间停机恢复时死循环卡死调度线程。
      */
-    fun nextFutureTriggerAt(job: ScheduleJob, from: Long, now: Long): Long {
-        var candidate = nextTriggerAt(job, from)
-        while (candidate <= now) candidate = nextTriggerAt(job, candidate)
-        return candidate
+    fun nextFutureTriggerAt(job: ScheduleJob, from: Long, now: Long): Long = when (job.scheduleType) {
+        ScheduleType.CRON -> nextTriggerAt(job, maxOf(from, now))
+        ScheduleType.FIXED_RATE -> {
+            val interval = requireNotNull(job.fixedRateMillis) { "固定间隔任务缺少间隔配置" }
+            require(interval > 0) { "固定间隔必须大于 0: $interval" }
+            if (from > now) {
+                from + interval
+            } else {
+                val missedSteps = (now - from) / interval + 1
+                from + missedSteps * interval
+            }
+        }
     }
 
     /**

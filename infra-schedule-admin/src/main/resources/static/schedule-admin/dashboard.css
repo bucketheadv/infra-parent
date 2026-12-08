@@ -395,6 +395,20 @@ tbody tr:hover { background: #f7faff; }
 .form-grid textarea { resize: vertical; }
 .form-grid input:focus, .form-grid textarea:focus, .form-grid select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(50, 107, 255, .1); }
 .full-width { grid-column: 1 / -1; }
+.form-warning {
+    margin: 14px 0 0;
+    padding: 10px 12px;
+    border: 1px solid #f5d08a;
+    border-radius: 8px;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.form-warning[hidden] { display: none !important; }
+.form-warning-title { font-weight: 600; margin-bottom: 4px; }
+.form-warning ul { margin: 0; padding-left: 18px; }
+.form-warning li + li { margin-top: 2px; }
 .form-error { min-height: 18px; margin: 14px 0 0; color: var(--danger); font-size: 12px; }
 .dialog-actions { justify-content: flex-end; gap: 9px; margin-top: 12px; }
 

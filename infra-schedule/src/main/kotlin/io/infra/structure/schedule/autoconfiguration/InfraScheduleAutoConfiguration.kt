@@ -45,6 +45,7 @@ class InfraScheduleAutoConfiguration {
     ) = ExecutorTaskTracker(
         handlerRegistry = handlerRegistry,
         coverEarlyWaitMillis = properties.coverEarlyWaitMillis,
+        idleJobThreadTimeoutMillis = properties.idleJobThreadTimeoutMillis,
         onExecutionStarted = { context ->
             val logId = context.logId ?: return@ExecutorTaskTracker
             scheduleLogReporter.markStarted(logId, "${context.handler} 执行中")
@@ -63,7 +64,11 @@ class InfraScheduleAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "infra.schedule.executor", name = ["enabled"], havingValue = "false")
     fun disabledExecutorTaskTracker(handlerRegistry: HandlerRegistry, properties: InfraScheduleProperties) =
-        ExecutorTaskTracker(handlerRegistry, properties.coverEarlyWaitMillis)
+        ExecutorTaskTracker(
+            handlerRegistry = handlerRegistry,
+            coverEarlyWaitMillis = properties.coverEarlyWaitMillis,
+            idleJobThreadTimeoutMillis = properties.idleJobThreadTimeoutMillis
+        )
 
     @Bean
     @ConditionalOnProperty(prefix = "infra.schedule.executor", name = ["enabled"], havingValue = "true", matchIfMissing = true)
@@ -81,7 +86,7 @@ class InfraScheduleAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "infra.schedule.executor", name = ["enabled"], havingValue = "true")
+    @ConditionalOnProperty(prefix = "infra.schedule.executor", name = ["enabled"], havingValue = "true", matchIfMissing = true)
     fun scheduleExecutorController(
         taskTracker: ExecutorTaskTracker,
         properties: InfraScheduleProperties

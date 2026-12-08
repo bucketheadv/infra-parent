@@ -31,8 +31,13 @@ class FlexExecutorHeartbeatRepository(
         val executorId = existing.id ?: return
         if (existing.addressMode == ExecutorAddressMode.AUTO_REGISTER.name) {
             val address = heartbeat.address?.trim()?.takeIf { it.isNotBlank() }
-            if (address != null) upsertRegistry(executorId, address, now)
-            refreshAutoAddresses(executorId, now)
+            if (address != null) {
+                upsertRegistry(executorId, address, now)
+                refreshAutoAddresses(executorId, now)
+            } else {
+                // 本地嵌入式无地址执行器不会写入实例注册表；仅清理过期远程实例，避免把刚写入的本地心跳清零。
+                refreshAutoAddresses(executorId, now, fallbackHeartbeatTime = now)
+            }
         }
     }
 
@@ -139,6 +144,24 @@ class FlexExecutorHeartbeatRepository(
         }
     }
 
+    override fun isAddressAlive(address: String, now: Long, timeoutMillis: Long): Boolean {
+        val normalizedTarget = ExecutorAddresses.normalizeHttpBaseUrl(address) ?: return false
+        val aliveRegistryMatch = registryMapper.query {
+            where(ScheduleExecutorRegistryEntity::lastHeartbeatTime ge now - timeoutMillis)
+        }.any { ExecutorAddresses.normalizeHttpBaseUrl(it.address) == normalizedTarget }
+        if (aliveRegistryMatch) return true
+        return executorMapper.query {
+            where(
+                (ScheduleExecutorEntity::status eq ExecutorStatus.ENABLED.name) and
+                    (ScheduleExecutorEntity::addressMode eq ExecutorAddressMode.MANUAL.name)
+            )
+        }.any { entity ->
+            ExecutorAddresses.parse(entity.address).any {
+                ExecutorAddresses.normalizeHttpBaseUrl(it) == normalizedTarget
+            }
+        }
+    }
+
     override fun deleteIfUnreferenced(id: Long): Boolean {
         val deleted = executorMapper.deleteIfUnreferenced(id) > 0
         if (deleted) clearRegistry(id)
@@ -152,18 +175,27 @@ class FlexExecutorHeartbeatRepository(
     private fun refreshAutoAddresses(
         executorId: Long,
         now: Long,
-        timeoutMillis: Long = heartbeatTimeoutMillis
+        timeoutMillis: Long = heartbeatTimeoutMillis,
+        fallbackHeartbeatTime: Long = 0L
     ) {
-        deleteWith<ScheduleExecutorRegistryEntity> {
+        val expiredDeleted = deleteWith<ScheduleExecutorRegistryEntity> {
             (ScheduleExecutorRegistryEntity::executorId eq executorId) and
                 (ScheduleExecutorRegistryEntity::lastHeartbeatTime lt now - timeoutMillis)
         }
         val alive = listAliveRegistryAddresses(executorId, now, timeoutMillis)
+        if (alive.isEmpty() && expiredDeleted == 0 && fallbackHeartbeatTime == 0L) {
+            // 无任何远程实例且本次未清理过过期记录时，说明可能为无地址本地嵌入式执行器；
+            // 若数据库当前未挂载远程地址快照，直接保留其原有心跳时间，避免路由查询把本地心跳清零。
+            val current = executorMapper.selectOneById(executorId)
+            if (current != null && current.address.isNullOrBlank()) {
+                return
+            }
+        }
         val latest = registryMapper.query {
             where(ScheduleExecutorRegistryEntity::executorId eq executorId)
             orderBy(ScheduleExecutorRegistryEntity::lastHeartbeatTime.column, false)
             limit(1)
-        }.firstOrNull()?.lastHeartbeatTime ?: 0L
+        }.firstOrNull()?.lastHeartbeatTime ?: fallbackHeartbeatTime
         update<ScheduleExecutorEntity> {
             ScheduleExecutorEntity::address set ExecutorAddresses.format(alive)
             ScheduleExecutorEntity::lastHeartbeatTime set latest

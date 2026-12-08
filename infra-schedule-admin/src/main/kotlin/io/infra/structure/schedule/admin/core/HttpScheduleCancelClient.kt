@@ -10,11 +10,14 @@ import io.infra.structure.schedule.core.ExecutorRunningResponse
 import io.infra.structure.schedule.core.SCHEDULE_ACCESS_TOKEN_HEADER
 import io.infra.structure.schedule.web.ScheduleWebPaths
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.DisposableBean
 import org.springframework.http.MediaType
-import org.springframework.http.client.SimpleClientHttpRequestFactory
+import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestClientResponseException
+import java.net.http.HttpClient
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 /** 调度中心向远程执行器发起终止 / 探活 / 空闲检测的 HTTP 客户端。 */
 class HttpScheduleCancelClient(
@@ -22,11 +25,15 @@ class HttpScheduleCancelClient(
     private val authenticationEnabled: Boolean,
     connectTimeoutMillis: Long,
     readTimeoutMillis: Long
-) {
+) : DisposableBean {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val requestFactory = SimpleClientHttpRequestFactory().apply {
-        setConnectTimeout(Duration.ofMillis(connectTimeoutMillis))
-        setReadTimeout(Duration.ofMillis(readTimeoutMillis))
+    private val clients = ConcurrentHashMap<String, RestClient>()
+    private val httpClient: HttpClient = HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofMillis(connectTimeoutMillis.coerceAtLeast(1L)))
+        .build()
+    private val requestFactory = JdkClientHttpRequestFactory(httpClient).apply {
+        setReadTimeout(Duration.ofMillis(readTimeoutMillis.coerceAtLeast(1L)))
     }
 
     /**
@@ -92,10 +99,16 @@ class HttpScheduleCancelClient(
                 path
             )
         }
-        val client = RestClient.builder()
-            .baseUrl(baseUrl.removeSuffix("/"))
-            .requestFactory(requestFactory)
-            .build()
+        val normalizedBaseUrl = baseUrl.removeSuffix("/")
+        if (clients.size >= MAX_CACHED_CLIENTS && !clients.containsKey(normalizedBaseUrl)) {
+            clients.clear()
+        }
+        val client = clients.computeIfAbsent(normalizedBaseUrl) { url ->
+            RestClient.builder()
+                .baseUrl(url)
+                .requestFactory(requestFactory)
+                .build()
+        }
         val request = client.post()
             .uri(path)
             .contentType(MediaType.APPLICATION_JSON)
@@ -116,5 +129,14 @@ class HttpScheduleCancelClient(
             return
         }
         logger.debug("执行器探活/调用失败: url={}{}, reason={}", baseUrl, path, exception.message)
+    }
+
+    override fun destroy() {
+        clients.clear()
+        httpClient.shutdownNow()
+    }
+
+    private companion object {
+        const val MAX_CACHED_CLIENTS = 1_024
     }
 }

@@ -27,11 +27,12 @@ import org.springframework.context.annotation.Bean
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.TaskScheduler
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,18 +49,17 @@ import java.util.concurrent.TimeUnit
 @ConditionalOnProperty(prefix = "infra.schedule.management", name = ["enabled"], havingValue = "true")
 class InfraScheduleAdminAutoConfiguration {
 
+    /**
+     * 基于虚拟线程的有界并发工作执行器（无内存积压队列）。
+     *
+     * 长耗时或常驻任务同步等待远程 /run 返回，使用虚拟线程避免区区数个长任务占死固定平台线程池；
+     * 达到并发上限时立刻拒绝并退回 Outbox，防止已领取记录在内存队列里空等导致租约过期。
+     */
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnMissingBean(name = ["infraScheduleWorkerExecutor"])
     fun infraScheduleWorkerExecutor(properties: InfraScheduleProperties): ExecutorService {
-        val threads = properties.workerThreads.coerceIn(1, 256)
-        return ThreadPoolExecutor(
-            threads,
-            threads,
-            0L,
-            TimeUnit.MILLISECONDS,
-            LinkedBlockingQueue(properties.workerQueueCapacity.coerceIn(1, 100_000)),
-            ThreadPoolExecutor.AbortPolicy()
-        )
+        val maxConcurrency = maxOf(properties.workerThreads, properties.workerQueueCapacity).coerceIn(16, 10_000)
+        return BoundedVirtualThreadExecutor(maxConcurrency)
     }
 
     @Bean(destroyMethod = "shutdown")
@@ -137,7 +137,8 @@ class InfraScheduleAdminAutoConfiguration {
     ) = ScheduleService(
         jobRepository, logRepository, triggerOutboxRepository, executorRegistry, workerExecutor, attemptExecutor,
         taskTracker, cancelClient, properties.claimLeaseMillis, properties.schedulerId,
-        properties.maxExecutionMillis, outboxLeaseExecutor
+        properties.maxExecutionMillis, outboxLeaseExecutor,
+        properties.outboxMaxAttempts, properties.outboxMaxAgeMillis, properties.unreachableLogReapMillis
     )
 
     @Bean
@@ -171,4 +172,44 @@ class InfraScheduleAdminAutoConfiguration {
     @ConditionalOnProperty(prefix = "infra.schedule.management", name = ["auth-enabled"], havingValue = "true")
     fun scheduleAdminWebConfigurer(accessInterceptor: ScheduleAdminAccessInterceptor) =
         ScheduleAdminWebConfigurer(accessInterceptor)
+}
+
+/** 限制最大并发在途任务的虚拟线程执行器；满载时立即抛出 [RejectedExecutionException] 施加背压。 */
+private class BoundedVirtualThreadExecutor(maxConcurrency: Int) : AbstractExecutorService() {
+    private val delegate: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+    private val permits = Semaphore(maxConcurrency)
+
+    override fun execute(command: Runnable) {
+        if (delegate.isShutdown) {
+            throw RejectedExecutionException("调度工作执行器已关闭")
+        }
+        if (!permits.tryAcquire()) {
+            throw RejectedExecutionException("调度工作执行器已达最大并发上限")
+        }
+        try {
+            delegate.execute {
+                try {
+                    command.run()
+                } finally {
+                    permits.release()
+                }
+            }
+        } catch (exception: RuntimeException) {
+            permits.release()
+            throw exception
+        } catch (error: Error) {
+            permits.release()
+            throw error
+        }
+    }
+
+    override fun shutdown() = delegate.shutdown()
+
+    override fun shutdownNow(): MutableList<Runnable> = delegate.shutdownNow()
+
+    override fun isShutdown(): Boolean = delegate.isShutdown
+
+    override fun isTerminated(): Boolean = delegate.isTerminated
+
+    override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = delegate.awaitTermination(timeout, unit)
 }

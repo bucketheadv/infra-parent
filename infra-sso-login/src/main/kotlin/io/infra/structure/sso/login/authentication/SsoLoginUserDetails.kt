@@ -21,11 +21,6 @@ class SsoLoginUserDetails(
     private val accountEnabled: Boolean
 ) : UserDetails, Serializable {
 
-    companion object {
-        /** 安全上下文写入 JDBC Session 时使用的序列化版本号。 */
-        private const val serialVersionUID = 1L
-    }
-
     /** 返回当前账户已授予的 Spring Security 权限。 */
     override fun getAuthorities(): Collection<GrantedAuthority> = grantedAuthorities
 

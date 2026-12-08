@@ -5,6 +5,7 @@ import io.infra.structure.schedule.core.ExecutorRegistry
 import io.infra.structure.schedule.core.ExecutorTaskTracker
 import io.infra.structure.schedule.admin.core.HttpScheduleCancelClient
 import io.infra.structure.schedule.core.LogFinishRequest
+import io.infra.structure.schedule.core.NoNextTriggerException
 import io.infra.structure.schedule.core.RoutedExecutor
 import io.infra.structure.schedule.core.ScheduleCalculator
 import io.infra.structure.schedule.core.ScheduleLogReporter
@@ -23,6 +24,7 @@ import io.infra.structure.schedule.repository.ScheduleJobRepository
 import io.infra.structure.schedule.repository.ScheduleTriggerOutboxRepository
 import io.infra.structure.schedule.repository.StaleRunningLogRef
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.DisposableBean
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -32,8 +34,8 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** 编排任务定义、分布式领取、执行器分发、重试与下一次触发时间推进。 */
@@ -49,9 +51,14 @@ class ScheduleService(
     private val claimLeaseMillis: Long,
     private val schedulerId: String,
     private val maxExecutionMillis: Long,
-    private val outboxLeaseExecutor: ScheduledExecutorService
-) {
+    private val outboxLeaseExecutor: ScheduledExecutorService,
+    private val outboxMaxAttempts: Int = 10,
+    private val outboxMaxAgeMillis: Long = 3_600_000L,
+    private val unreachableLogReapMillis: Long = 3_600_000L
+) : DisposableBean {
     private val logger = LoggerFactory.getLogger(javaClass)
+    /** 调度中心停机标记：停机时只释放本机等待线程，不写死日志终态也不向远端发 cancel 误杀常驻任务。 */
+    private val shuttingDown = AtomicBoolean(false)
     /** 进程生命周期唯一的租约 owner；避免同一 scheduler-id 重启后发生 ABA 误续租。 */
     private val ownerToken = "${schedulerId.trim().ifBlank { "schedule" }.take(80)}-${UUID.randomUUID()}"
     /** 调度侧等待执行器返回的 Future，按日志 ID 可中断。 */
@@ -63,6 +70,8 @@ class ScheduleService(
     private val staleProbeCursor = AtomicLong()
     /** 取消确认中的远程补偿最早重试时刻，避免每轮扫描都重复发送 cancel。 */
     private val cancellationRetryAt = ConcurrentHashMap<Long, Long>()
+    /** 记录日志首次连续探活不可达的时间戳，避免把健康长跑的常驻任务因偶发抖动误判为 LOST。 */
+    private val unreachableSince = ConcurrentHashMap<Long, Long>()
 
     /** 校验并创建任务，同时计算首次定时触发时间。 */
     fun create(draft: ScheduleJobDraft): ScheduleJob {
@@ -280,7 +289,10 @@ class ScheduleService(
             ),
             timeoutMessage = "任务执行超时，执行器已确认终止"
         )
-        if (completed) cancellationRetryAt.remove(logId)
+        if (completed) {
+            cancellationRetryAt.remove(logId)
+            unreachableSince.remove(logId)
+        }
         return completed
     }
 
@@ -318,10 +330,21 @@ class ScheduleService(
         repeat(maxPages.coerceAtLeast(1)) {
             val claimed = jobRepository.claimDueJobs(now, pageSize.coerceAtLeast(1), claimLeaseMillis, ownerToken)
             claimed.forEach { job ->
-                val triggerTime = job.nextTriggerAt ?: now
-                if (!completeScheduleAndEnqueue(job, triggerTime)) {
-                    logger.warn("推进调度进度失败（租约可能已丢失）: jobId={}", job.id)
-                    return@forEach
+                try {
+                    val triggerTime = job.nextTriggerAt ?: now
+                    if (!completeScheduleAndEnqueue(job, triggerTime)) {
+                        logger.warn("推进调度进度失败（租约可能已丢失）: jobId={}", job.id)
+                    }
+                } catch (exception: NoNextTriggerException) {
+                    logger.warn(
+                        "任务已无下一次触发时间，自动停用以防止阻塞调度: jobId={}, reason={}",
+                        job.id,
+                        exception.message
+                    )
+                    runCatching { jobRepository.disableIfClaimed(job.id, ownerToken, System.currentTimeMillis()) }
+                } catch (exception: Exception) {
+                    // 单条异常不能打断同页剩余任务的推进；保留当前短租约自然冷却，避免每秒反复撞错刷屏。
+                    logger.error("推进任务调度进度异常，跳过本次领取: jobId={}", job.id, exception)
                 }
             }
             if (claimed.size < pageSize) return
@@ -334,21 +357,30 @@ class ScheduleService(
         repeat(maxPages.coerceAtLeast(1)) {
             val claimed = triggerOutboxRepository.claimPending(now, pageSize.coerceIn(1, 1_000), claimLeaseMillis, ownerToken)
             claimed.forEach { outbox ->
-                val job = jobRepository.findById(outbox.jobId)
-                if (job == null || (job.status != JobStatus.ENABLED && !outbox.manualTrigger)) {
-                    triggerOutboxRepository.cancelPendingByJobId(
-                        outbox.jobId,
-                        System.currentTimeMillis(),
-                        includeManual = job == null
-                    )
-                    return@forEach
-                }
-                if (submit(job, outbox)) {
-                    Unit
-                } else {
-                    triggerOutboxRepository.releaseForRetry(
-                        outbox.id, ownerToken, requireNotNull(outbox.claimToken), "调度工作线程拒绝执行", retryAt(outbox.attemptCount)
-                    )
+                try {
+                    val job = jobRepository.findById(outbox.jobId)
+                    if (job == null || (job.status != JobStatus.ENABLED && !outbox.manualTrigger)) {
+                        triggerOutboxRepository.cancelPendingByJobId(
+                            outbox.jobId,
+                            System.currentTimeMillis(),
+                            includeManual = job == null
+                        )
+                        return@forEach
+                    }
+                    if (!submit(job, outbox)) {
+                        releaseOrExhaustOutbox(
+                            outbox = outbox,
+                            claimToken = requireNotNull(outbox.claimToken),
+                            error = "调度工作线程拒绝执行",
+                            job = job
+                        )
+                    }
+                } catch (exception: Exception) {
+                    val message = exception.cause?.message ?: exception.message ?: exception.javaClass.simpleName
+                    logger.error("领取 Outbox 投递异常，跳过该条继续后续投递: outboxId={}, jobId={}", outbox.id, outbox.jobId, exception)
+                    outbox.claimToken?.let { token ->
+                        runCatching { releaseOrExhaustOutbox(outbox, token, "Outbox 投递准备异常: $message") }
+                    }
                 }
             }
             if (claimed.size < pageSize) return
@@ -404,17 +436,23 @@ class ScheduleService(
         val message = "执行日志超时回收（已确认目标进程不存在，阈值 ${threshold}ms）"
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         val remainingCandidates = ArrayDeque(candidates)
-        val pending = mutableListOf<Pair<StaleRunningLogRef, CompletableFuture<Boolean?>>>()
+        val pending = mutableListOf<Pair<StaleRunningLogRef, Future<ProbeOutcome>>>()
         fun startNextProbe() {
             val candidate = remainingCandidates.removeFirstOrNull() ?: return
-            pending += candidate to CompletableFuture.supplyAsync({
-                if (!staleProbePermits.tryAcquire()) return@supplyAsync null
+            // 使用 ExecutorService.submit 返回可中断 Future；CompletableFuture.cancel(true) 不会中断底层线程。
+            // 信号量未抢到时返回 SKIPPED，与远端不可达（UNREACHABLE）严格区分，避免满载时误收口健康常驻任务。
+            pending += candidate to attemptExecutor.submit<ProbeOutcome> {
+                if (!staleProbePermits.tryAcquire()) return@submit ProbeOutcome.SKIPPED
                 try {
-                    probeLogState(candidate.id, candidate.targetAddress)
+                    when (probeLogState(candidate.id, candidate.targetAddress)) {
+                        true -> ProbeOutcome.ALIVE
+                        false -> ProbeOutcome.MISSING
+                        null -> ProbeOutcome.UNREACHABLE
+                    }
                 } finally {
                     staleProbePermits.release()
                 }
-            }, attemptExecutor)
+            }
         }
         // 不将整批候选一次性提交后再抢信号量；只维持有限在途请求，完成一个再补一个。
         repeat(minOf(STALE_PROBE_CONCURRENCY, candidates.size)) { startNextProbe() }
@@ -427,15 +465,25 @@ class ScheduleService(
             }
             pending.remove(completed)
             val candidate = completed.first
-            val state = runCatching { completed.second.get() }.getOrNull()
-            when (state) {
-                false -> if (closeMissingExecutorLog(candidate, now, message)) reaped++
-                true -> retryPendingCancellation(candidate)
-                null -> Unit
+            val outcome = runCatching { completed.second.get() }.getOrDefault(ProbeOutcome.SKIPPED)
+            when (outcome) {
+                ProbeOutcome.MISSING -> {
+                    unreachableSince.remove(candidate.id)
+                    if (closeMissingExecutorLog(candidate, now, message)) reaped++
+                }
+                ProbeOutcome.ALIVE -> {
+                    unreachableSince.remove(candidate.id)
+                    retryPendingCancellation(candidate)
+                }
+                ProbeOutcome.UNREACHABLE -> {
+                    if (closeUnreachableExecutorLog(candidate, now)) reaped++
+                }
+                ProbeOutcome.SKIPPED -> Unit
             }
             startNextProbe()
         }
         pending.forEach { it.second.cancel(true) }
+        pruneTransientTrackingMaps(now)
         if (reaped > 0) {
             logger.warn("已回收僵尸活跃日志 {} 条（trigger_time <= {}）", reaped, staleBefore)
         }
@@ -443,16 +491,68 @@ class ScheduleService(
     }
 
     /** 只有执行器明确不存在时，才能收口取消确认或回收真正的僵尸日志。 */
-    private fun closeMissingExecutorLog(candidate: StaleRunningLogRef, now: Long, lostMessage: String): Boolean = when (candidate.status) {
-        ExecutionStatus.CANCELLING -> logRepository.finishPendingCancellation(
-            candidate.id, ExecutionStatus.CANCELLING, ExecutionStatus.CANCELLED, now,
-            now - candidate.triggerTime, "执行器已确认终止"
-        ).also { if (it) cancellationRetryAt.remove(candidate.id) }
-        ExecutionStatus.TIMING_OUT -> logRepository.finishPendingCancellation(
-            candidate.id, ExecutionStatus.TIMING_OUT, ExecutionStatus.TIMEOUT, now,
-            now - candidate.triggerTime, "任务执行超时，执行器已确认终止"
-        ).also { if (it) cancellationRetryAt.remove(candidate.id) }
-        else -> logRepository.markLostIfActive(candidate.id, now, lostMessage)
+    private fun closeMissingExecutorLog(candidate: StaleRunningLogRef, now: Long, lostMessage: String): Boolean {
+        val closed = when (candidate.status) {
+            ExecutionStatus.CANCELLING -> logRepository.finishPendingCancellation(
+                candidate.id, ExecutionStatus.CANCELLING, ExecutionStatus.CANCELLED, now,
+                now - candidate.triggerTime, "执行器已确认终止"
+            ).also { if (it) cancellationRetryAt.remove(candidate.id) }
+            ExecutionStatus.TIMING_OUT -> logRepository.finishPendingCancellation(
+                candidate.id, ExecutionStatus.TIMING_OUT, ExecutionStatus.TIMEOUT, now,
+                now - candidate.triggerTime, "任务执行超时，执行器已确认终止"
+            ).also { if (it) cancellationRetryAt.remove(candidate.id) }
+            else -> logRepository.markLostIfActive(candidate.id, now, lostMessage)
+        }
+        if (closed) attemptFutures.remove(candidate.id)?.cancel(true)
+        return closed
+    }
+
+    /**
+     * 兜底回收持续不可达的执行器日志（例如容器/Pod 销毁重建后旧 IP 永不再恢复）：
+     * - 基于“首次连续不可达时间”计算失联时长，绝不用任务启动时间替代，防止健康长跑的常驻任务因偶发单次抖动被误判 LOST；
+     * - 目标地址已不在活跃注册表或手动列表，且连续不可达超过 [unreachableLogReapMillis] 时兜底收口；
+     * - 仍在手动配置中但连续不可达超过 2 倍 [unreachableLogReapMillis] 时兜底收口避免永久僵死。
+     */
+    private fun closeUnreachableExecutorLog(candidate: StaleRunningLogRef, now: Long): Boolean {
+        if (unreachableLogReapMillis <= 0L) return false
+        val probeUrl = resolveExecutorProbeUrl(candidate.targetAddress) ?: return false
+        val firstUnreachableAt = unreachableSince.computeIfAbsent(candidate.id) { now }
+        val unreachableElapsed = (now - firstUnreachableAt).coerceAtLeast(0L)
+        if (unreachableElapsed < unreachableLogReapMillis) return false
+        val addressStillAlive = runCatching { executorRegistry.isAddressAlive(probeUrl) }.getOrDefault(true)
+        val hardLimitReached = unreachableElapsed >= unreachableLogReapMillis.coerceAtMost(Long.MAX_VALUE / 2) * 2
+        if (addressStillAlive && !hardLimitReached) return false
+        val totalElapsed = (now - candidate.triggerTime).coerceAtLeast(0L)
+        val reason = if (!addressStillAlive) {
+            "目标执行器已离线且探活连续不可达（${unreachableElapsed}ms），已兜底回收"
+        } else {
+            "目标执行器探活长期连续不可达（${unreachableElapsed}ms），已兜底回收"
+        }
+        val closed = when (candidate.status) {
+            ExecutionStatus.CANCELLING -> logRepository.finishPendingCancellation(
+                candidate.id, ExecutionStatus.CANCELLING, ExecutionStatus.CANCELLED, now, totalElapsed, reason
+            ).also { if (it) cancellationRetryAt.remove(candidate.id) }
+            ExecutionStatus.TIMING_OUT -> logRepository.finishPendingCancellation(
+                candidate.id, ExecutionStatus.TIMING_OUT, ExecutionStatus.TIMEOUT, now, totalElapsed, reason
+            ).also { if (it) cancellationRetryAt.remove(candidate.id) }
+            else -> logRepository.markLostIfActive(candidate.id, now, reason)
+        }
+        if (closed) {
+            unreachableSince.remove(candidate.id)
+            attemptFutures.remove(candidate.id)?.cancel(true)
+        }
+        return closed
+    }
+
+    /** 清理已过期的取消退避与不可达计时记录，防止极端情况下内存 Map 持续增长。 */
+    private fun pruneTransientTrackingMaps(now: Long) {
+        if (cancellationRetryAt.size > 1_000) {
+            cancellationRetryAt.entries.removeIf { (_, retryAt) -> retryAt <= now }
+        }
+        if (unreachableSince.size > 1_000) {
+            val staleLimit = unreachableLogReapMillis.coerceAtLeast(60_000L).coerceAtMost(Long.MAX_VALUE / 4) * 4
+            unreachableSince.entries.removeIf { (_, since) -> now - since > staleLimit }
+        }
     }
 
     /**
@@ -496,11 +596,12 @@ class ScheduleService(
      */
     /** true=确认活跃，false=确认不存在，null=网络/协议未知，未知状态必须保守保留。 */
     private fun probeLogState(logId: Long, targetAddress: String?): Boolean? {
-        if (attemptFutures[logId]?.isDone == false) return true
         val probeUrl = resolveExecutorProbeUrl(targetAddress)
         if (probeUrl == null) {
+            if (attemptFutures[logId]?.isDone == false) return true
             return taskTracker.isRunning(logId)
         }
+        // 远程执行必须真实向目标节点发起 /running 探活，不能盲信本机可能卡死在半开 TCP 连接上的 attemptFuture。
         return when (cancelClient.isRunning(probeUrl, logId)) {
             true -> true
             false -> false
@@ -531,9 +632,7 @@ class ScheduleService(
                 if (lease.lost) return@worker
                 when (execute(job, outbox.id, lease.token, outbox.triggerTime, outbox.manualTrigger, lease::renewNow)) {
                     DispatchOutcome.RETRY -> if (!lease.lost) {
-                        triggerOutboxRepository.releaseForRetry(
-                            outbox.id, ownerToken, lease.token, "执行器调用结果仍未知，等待退避后重投", retryAt(outbox.attemptCount)
-                        )
+                        releaseOrExhaustOutbox(outbox, lease.token, "执行器调用结果仍未知，等待退避后重投", job)
                     }
 
                     DispatchOutcome.COMPLETE -> if (!lease.lost && !triggerOutboxRepository.markDispatched(
@@ -542,8 +641,11 @@ class ScheduleService(
                     ) {
                         logger.warn("Outbox 投递完成但确认租约已丢失: outboxId={}, jobId={}", outbox.id, outbox.jobId)
                     }
+
+                    DispatchOutcome.SHUTTING_DOWN -> Unit
                 }
             } catch (exception: Exception) {
+                if (shuttingDown.get()) return@worker
                 val message = exception.cause?.message ?: exception.message ?: exception.javaClass.simpleName
                 // 不按 jobId + triggerTime 批量收口：广播分片或租约接管时，同一触发时间可能对应多条
                 // 独立日志，批量更新会误伤仍由其他节点持有的执行。异常兜底只在当前 Outbox
@@ -555,9 +657,7 @@ class ScheduleService(
                     )
                 }
                 if (!lease.lost) {
-                    triggerOutboxRepository.releaseForRetry(
-                        outbox.id, ownerToken, lease.token, "调度执行异常: $message", retryAt(outbox.attemptCount)
-                    )
+                    releaseOrExhaustOutbox(outbox, lease.token, "调度执行异常: $message", job, logOnExhaust = false)
                 }
             } finally {
                 renewal.cancel(false)
@@ -590,12 +690,45 @@ class ScheduleService(
         }
     }
 
-    /** 续约失败即标记本工作线程失去所有权，禁止进入新的远程调用或重试。 */
+    /** 续约失败即标记本工作线程失去所有权；捕获瞬时数据库异常，避免 ScheduledFuture 被静默永久终止。 */
     private fun renewOutboxClaim(lease: OutboxLease): ScheduledFuture<*> {
         val periodMillis = (claimLeaseMillis / 3).coerceAtLeast(1_000L)
         return outboxLeaseExecutor.scheduleAtFixedRate({
-            lease.renewNow()
+            runCatching { lease.renewNow() }.onFailure { exception ->
+                logger.warn("Outbox 租约续租异常，等待下一周期重试: error={}", exception.message)
+            }
         }, periodMillis, periodMillis, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * 释放 Outbox 以退避重试；若已达到最大重试次数或存活时长上限，则终止投递避免形成死信积压饿死其他任务。
+     */
+    private fun releaseOrExhaustOutbox(
+        outbox: ScheduleTriggerOutbox,
+        claimToken: String,
+        error: String,
+        job: ScheduleJob? = null,
+        logOnExhaust: Boolean = true
+    ) {
+        val now = System.currentTimeMillis()
+        val attemptsExceeded = outboxMaxAttempts > 0 && outbox.attemptCount >= outboxMaxAttempts
+        val ageExceeded = outboxMaxAgeMillis > 0L && now - outbox.createTime >= outboxMaxAgeMillis
+        if (attemptsExceeded || ageExceeded) {
+            val reason = "Outbox 重试超限（已尝试 ${outbox.attemptCount} 次，存活 ${now - outbox.createTime}ms）：$error"
+            if (logOnExhaust && job != null) {
+                // 必须在 markExhausted 前记录失败日志，因 insertIfJobEnabled 会核验 Outbox 仍处于 PROCESSING 且租约有效。
+                appendFailed(
+                    job, null, outbox.triggerTime, reason,
+                    outboxId = outbox.id, owner = ownerToken, claimToken = claimToken
+                )
+            }
+            val exhausted = triggerOutboxRepository.markExhausted(outbox.id, ownerToken, claimToken, reason, now)
+            logger.error("Outbox 已达重试上限并终止投递: outboxId={}, jobId={}, exhausted={}, reason={}", outbox.id, outbox.jobId, exhausted, reason)
+            return
+        }
+        triggerOutboxRepository.releaseForRetry(
+            outbox.id, ownerToken, claimToken, error, retryAt(outbox.attemptCount)
+        )
     }
 
     /**
@@ -648,6 +781,7 @@ class ScheduleService(
                 currentJob, outboxId, claimToken, routed, triggerTime, manualTrigger, shardIndex = index, shardTotal = route.executors.size,
                 isLeaseHeld = isLeaseHeld
             )
+            if (outcome == AttemptOutcome.ShuttingDown) return DispatchOutcome.SHUTTING_DOWN
             if (outcome == AttemptOutcome.Uncertain) shouldRetry = true
         }
         return if (shouldRetry) DispatchOutcome.RETRY else DispatchOutcome.COMPLETE
@@ -662,7 +796,7 @@ class ScheduleService(
 
     /**
      * 解析本次触发应调用的执行器地址节点列表。
-     * FAILOVER / BUSYOVER 在有序候选上探活后只返回首个可用节点。
+     * FAILOVER / BUSY_OVER 在有序候选上探活后只返回首个可用节点。
      */
     private fun resolveExecutors(job: ScheduleJob, isLeaseHeld: () -> Boolean = { true }): ExecutorRouteResult {
         if (!isLeaseHeld()) return ExecutorRouteResult(emptyList(), "Outbox 租约已失效")
@@ -683,7 +817,7 @@ class ScheduleService(
         }
         return when (job.routeStrategy) {
             RouteStrategy.FAILOVER -> selectFailover(routed, target, isLeaseHeld)
-            RouteStrategy.BUSYOVER -> selectBusyover(routed, job.id, target, isLeaseHeld)
+            RouteStrategy.BUSY_OVER -> selectBusyOver(routed, job.id, target, isLeaseHeld)
             else -> ExecutorRouteResult(routed)
         }
     }
@@ -706,7 +840,7 @@ class ScheduleService(
         return ExecutorRouteResult(emptyList(), reason, retryable = unreachable > 0)
     }
 
-    private fun selectBusyover(candidates: List<RoutedExecutor>, jobId: Long, target: String, isLeaseHeld: () -> Boolean = { true }): ExecutorRouteResult {
+    private fun selectBusyOver(candidates: List<RoutedExecutor>, jobId: Long, target: String, isLeaseHeld: () -> Boolean = { true }): ExecutorRouteResult {
         var busy = false
         var unreachable = 0
         for (node in candidates) {
@@ -832,6 +966,10 @@ class ScheduleService(
                     return AttemptOutcome.Cancelled
                 }
                 if (result.uncertain) {
+                    if (shuttingDown.get()) {
+                        logger.info("调度中心正在停机，保留远端执行日志待接管: jobId={}, logId={}", job.id, runningLog.id)
+                        return AttemptOutcome.ShuttingDown
+                    }
                     // 传输层结果未知时，执行器可能已接收并继续运行。日志必须保持活跃，
                     // 使管理员取消、删除和僵尸探活都能按该次尝试的独立 logId 精确处理。
                     logger.warn(
@@ -866,19 +1004,33 @@ class ScheduleService(
                 val cancellationRequested = logRepository.requestCancellation(
                     runningLog.copy(message = "$lastMessage，等待执行器确认终止"), timeout = true
                 )
+                future?.cancel(true)
                 if (cancellationRequested) {
-                    future?.cancel(true)
                     killExecutorTask(runningLog)
                 }
                 return AttemptOutcome.Cancelled
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                future?.cancel(true)
+                if (shuttingDown.get()) {
+                    logger.info("调度中心正在停机，保留执行日志不通知远端终止: jobId={}, logId={}", job.id, runningLog.id)
+                    return AttemptOutcome.ShuttingDown
+                }
                 requestExecutionCancellation(runningLog, future, "任务执行被取消")
                 return AttemptOutcome.Cancelled
             } catch (_: CancellationException) {
+                future?.cancel(true)
+                if (shuttingDown.get()) {
+                    logger.info("调度中心正在停机，保留执行日志不通知远端终止: jobId={}, logId={}", job.id, runningLog.id)
+                    return AttemptOutcome.ShuttingDown
+                }
                 requestExecutionCancellation(runningLog, future, "任务执行被取消")
                 return AttemptOutcome.Cancelled
             } catch (exception: Exception) {
+                if (shuttingDown.get()) {
+                    future?.cancel(true)
+                    return AttemptOutcome.ShuttingDown
+                }
                 if (Thread.currentThread().isInterrupted || isLogNoLongerExecuting(runningLog.id)) {
                     Thread.interrupted()
                     requestExecutionCancellation(runningLog, future, "任务执行被取消")
@@ -907,7 +1059,14 @@ class ScheduleService(
                 if (jobRepository.findById(job.id)?.let { it.status == JobStatus.ENABLED || manualTrigger } != true) {
                     return AttemptOutcome.Cancelled
                 }
-                if (job.retryIntervalMillis > 0) Thread.sleep(job.retryIntervalMillis)
+                if (job.retryIntervalMillis > 0) {
+                    try {
+                        Thread.sleep(job.retryIntervalMillis)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return AttemptOutcome.Cancelled
+                    }
+                }
                 if (!isLeaseHeld() ||
                     jobRepository.findById(job.id)?.let { it.status == JobStatus.ENABLED || manualTrigger } != true ||
                     Thread.currentThread().isInterrupted
@@ -959,10 +1118,17 @@ class ScheduleService(
         future: Future<*>?,
         message: String
     ) {
+        future?.cancel(true)
         if (logRepository.requestCancellation(runningLog.copy(message = "$message，等待执行器确认终止"), timeout = false)) {
-            future?.cancel(true)
             killExecutorTask(runningLog)
         }
+    }
+
+    /** 容器关闭时仅释放本机阻塞等待线程，不写死远端日志也不发送 /cancel，避免滚动发布误杀常驻任务。 */
+    override fun destroy() {
+        shuttingDown.set(true)
+        attemptFutures.values.toList().forEach { it.cancel(true) }
+        attemptFutures.clear()
     }
 
     /** 兼容未带 cancelled 标记的中止类失败文案。 */
@@ -1008,10 +1174,15 @@ class ScheduleService(
         data class Failed(val message: String) : AttemptOutcome()
         /** 执行器调用及探活均未知；由 Outbox 释放后在下一轮至少一次重投。 */
         data object Uncertain : AttemptOutcome()
+        /** 调度中心正在停机，保留现有活跃日志交由其他节点或重启后接管。 */
+        data object ShuttingDown : AttemptOutcome()
     }
 
-    /** 本次 Outbox 是确认完成，还是需要因执行器状态未知而恢复待投递。 */
-    private enum class DispatchOutcome { COMPLETE, RETRY }
+    /** 本次 Outbox 是确认完成，还是需要因执行器状态未知而恢复待投递，或因进程停机交由接管。 */
+    private enum class DispatchOutcome { COMPLETE, RETRY, SHUTTING_DOWN }
+
+    /** 僵尸日志单次探活的结果分类；区分本地跳过与远端不可达，避免误收口健康常驻任务。 */
+    private enum class ProbeOutcome { ALIVE, MISSING, UNREACHABLE, SKIPPED }
 
     private companion object {
         /** 单轮同时在途的僵尸探活数量。 */
@@ -1050,11 +1221,12 @@ class ScheduleService(
         )
     }
 
-    /** 显式任务超时优先；未设置时使用系统上限，避免 Future 无期限阻塞。 */
+    /** 显式任务超时优先；常驻任务未显式设置超时时不应用系统上限，普通任务回退到系统上限避免无期限阻塞。 */
     private fun effectiveExecutionTimeoutMillis(job: ScheduleJob): Long = when {
         job.timeoutSeconds > 0 -> job.timeoutSeconds.coerceAtMost(Long.MAX_VALUE / 1_000) * 1_000
+        job.resident -> 0L
         maxExecutionMillis > 0 -> maxExecutionMillis
-        else -> 0
+        else -> 0L
     }
 
     private fun appendFailed(

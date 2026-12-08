@@ -8,6 +8,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** 单次触发在 JobThread 队列中的票据，供同步 /run 等待执行结果。 */
 internal class TriggerTicket(
@@ -37,6 +39,9 @@ internal class TriggerTicket(
 
     fun await(): JobExecutionResult = try {
         future.get()
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        JobExecutionResult.cancelled("等待执行结果被中断")
     } catch (exception: Exception) {
         JobExecutionResult.failure(exception.cause?.message ?: exception.message ?: "等待执行结果失败")
     }
@@ -52,6 +57,7 @@ internal class TriggerTicket(
 internal class ExecutorJobThread(
     private val jobId: Long,
     private val handlerRegistry: HandlerRegistry,
+    private val idleTimeoutMillis: Long = 300_000L,
     private val onExecutionStarted: (JobExecutionContext) -> Unit,
     private val onExecutionFinished: (JobExecutionContext, JobExecutionResult, Long) -> Unit,
     private val onExit: (ExecutorJobThread) -> Unit
@@ -62,43 +68,51 @@ internal class ExecutorJobThread(
     /**
      * 串行化队列出队、运行标记和按日志 ID 取消。
      *
-     * 取消方要么在此锁内从队列移除票据，要么看到已标记的当前票据并中断；两者之间不存在
-     * “已出队但尚未可取消”的窗口。
+     * 使用 ReentrantLock + Condition：空闲等待时会释放锁，新任务入队或停止请求可通过 signalAll 立即唤醒，
+     * 避免空闲轮询长期占锁阻塞 offer / cancel / idleBeat。
      */
-    private val ticketStateLock = Any()
+    private val ticketStateLock = ReentrantLock()
+    private val hasWorkCondition = ticketStateLock.newCondition()
     @Volatile private var runningHandler = false
     @Volatile private var currentLogId: Long? = null
     /** 已从队列取出、但可能尚未进入 Handler 的当前票据。 */
     private var currentTicket: TriggerTicket? = null
 
-    fun isRunningOrHasQueue(): Boolean = synchronized(ticketStateLock) {
+    fun isStopped(): Boolean = toStop.get()
+
+    fun isRunningOrHasQueue(): Boolean = ticketStateLock.withLock {
         runningHandler || queue.isNotEmpty()
     }
 
-    fun offer(ticket: TriggerTicket): Boolean = synchronized(ticketStateLock) {
-        !toStop.get() && queue.offer(ticket)
+    fun offer(ticket: TriggerTicket): Boolean = ticketStateLock.withLock {
+        if (toStop.get() || !queue.offer(ticket)) return false
+        hasWorkCondition.signalAll()
+        true
     }
 
-    /** 停止线程：清空队列并中断当前 handler。 */
-    /** 请求中断并等待线程退出；未确认退出时禁止新线程启动。 */
-    fun stopForCover(reason: String, waitMillis: Long): Boolean {
-        toStop.set(true)
+    /** 进程关闭时发起非阻塞停止：置停止标记、清空排队票据并中断当前执行，由调用方统一有界等待。 */
+    fun requestShutdown(reason: String) {
         val cancelled = JobExecutionResult.cancelled(reason)
-        val drained = synchronized(ticketStateLock) {
-            // 当前票据可能已经出队、但尚未通过 startIfNotCancelled 进入 Handler。
-            // 覆盖请求必须在同一状态锁内标记它，防止旧票据在 drainQueue 之后仍启动业务代码。
+        val drained = ticketStateLock.withLock {
+            toStop.set(true)
             currentTicket?.cancel()
+            hasWorkCondition.signalAll()
             buildList {
                 while (true) add(queue.poll() ?: break)
             }
         }
         completeCancelledTickets(drained, cancelled)
         interrupt()
+    }
+
+    /** 停止线程：清空队列并中断当前 handler；未确认退出时禁止新线程启动。 */
+    fun stopForCover(reason: String, waitMillis: Long): Boolean {
+        requestShutdown(reason)
         return try {
             join(waitMillis.coerceAtLeast(1))
             !isAlive
         } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+            currentThread().interrupt()
             false
         }
     }
@@ -109,7 +123,7 @@ internal class ExecutorJobThread(
      * - 若正在执行则中断当前 handler，队列其余项保持原顺序继续。
      */
     fun cancel(logId: Long): Boolean {
-        val cancellation = synchronized(ticketStateLock) {
+        val cancellation = ticketStateLock.withLock {
             var removed: TriggerTicket? = null
             val iterator = queue.iterator()
             while (iterator.hasNext()) {
@@ -136,30 +150,23 @@ internal class ExecutorJobThread(
         return cancellation.second
     }
 
-    fun isRunning(logId: Long): Boolean = synchronized(ticketStateLock) {
+    fun isRunning(logId: Long): Boolean = ticketStateLock.withLock {
         (currentLogId == logId && runningHandler) || queue.any { it.context.logId == logId }
     }
 
     override fun run() {
+        var lastActiveAt = System.currentTimeMillis()
         try {
             while (!toStop.get()) {
                 val ticket = try {
-                    // 在短超时内持有状态锁，保证 poll 与 RUNNING 标记对 cancel 原子可见。
-                    // 空闲线程最多每 100ms 醒一次，不会造成繁忙轮询。
-                    synchronized(ticketStateLock) {
-                        if (toStop.get()) null else queue.poll(100, TimeUnit.MILLISECONDS)?.also {
-                            runningHandler = true
-                            currentLogId = it.context.logId
-                            currentTicket = it
-                        }
-                    }
+                    pollNextTicket(lastActiveAt)
                 } catch (_: InterruptedException) {
                     if (toStop.get()) break
                     continue
                 } ?: continue
                 val startedAt = System.currentTimeMillis()
                 try {
-                    val result = if (synchronized(ticketStateLock) { ticket.startIfNotCancelled() }) {
+                    val result = if (ticketStateLock.withLock { ticket.startIfNotCancelled() }) {
                         executeBound(ticket.context)
                     } else {
                         JobExecutionResult.cancelled("任务已被终止")
@@ -184,7 +191,8 @@ internal class ExecutorJobThread(
                         throw exception
                     }
                 } finally {
-                    synchronized(ticketStateLock) {
+                    lastActiveAt = System.currentTimeMillis()
+                    ticketStateLock.withLock {
                         runningHandler = false
                         currentLogId = null
                         currentTicket = null
@@ -199,6 +207,31 @@ internal class ExecutorJobThread(
         }
     }
 
+    /** 在状态锁内原子出队并标记运行态；队列为空时通过 Condition 释放锁等待，并在空闲超限时优雅退出。 */
+    private fun pollNextTicket(lastActiveAt: Long): TriggerTicket? = ticketStateLock.withLock {
+        while (!toStop.get()) {
+            val next = queue.poll()
+            if (next != null) {
+                runningHandler = true
+                currentLogId = next.context.logId
+                currentTicket = next
+                return next
+            }
+            if (idleTimeoutMillis > 0L) {
+                val idleElapsed = System.currentTimeMillis() - lastActiveAt
+                if (idleElapsed >= idleTimeoutMillis) {
+                    toStop.set(true)
+                    return null
+                }
+                val waitMillis = minOf(IDLE_POLL_INTERVAL_MILLIS, (idleTimeoutMillis - idleElapsed).coerceAtLeast(1L))
+                hasWorkCondition.await(waitMillis, TimeUnit.MILLISECONDS)
+            } else {
+                hasWorkCondition.await(IDLE_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+            }
+        }
+        null
+    }
+
     private fun executeBound(context: JobExecutionContext): JobExecutionResult {
         onExecutionStarted(context)
         ScheduleLogHelper.bind(context)
@@ -211,7 +244,7 @@ internal class ExecutorJobThread(
     }
 
     private fun drainQueue(result: JobExecutionResult) {
-        val drained = synchronized(ticketStateLock) {
+        val drained = ticketStateLock.withLock {
             buildList {
                 while (true) add(queue.poll() ?: break)
             }
@@ -226,5 +259,9 @@ internal class ExecutorJobThread(
             onExecutionFinished(ticket.context, result, 0L)
             ticket.complete(result)
         }
+    }
+
+    private companion object {
+        const val IDLE_POLL_INTERVAL_MILLIS = 1_000L
     }
 }

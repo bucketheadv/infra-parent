@@ -154,6 +154,20 @@ open class FlexScheduleJobRepository(
         }
     }
 
+    /** 仅当前有效租约持有者可将无后续触发时间的任务自动停用，避免覆盖并发编辑。 */
+    override fun disableIfClaimed(id: Long, owner: String, updateTime: Long): Boolean = update<ScheduleJobEntity> {
+        ScheduleJobEntity::status set JobStatus.DISABLED.name
+        ScheduleJobEntity::nextTriggerAt set null
+        ScheduleJobEntity::claimOwner set null
+        ScheduleJobEntity::claimUntil set null
+        ScheduleJobEntity::updateTime set updateTime
+        where(
+            (ScheduleJobEntity::id eq id) and
+                (ScheduleJobEntity::claimOwner eq owner) and
+                (ScheduleJobEntity::claimUntil gt updateTime)
+        )
+    } > 0
+
     /** 只更新调度进度，避免覆盖并发修改中的 cron 等任务定义字段。 */
     override fun completeSchedule(
         id: Long,
@@ -471,6 +485,23 @@ open class FlexScheduleTriggerOutboxRepository(
             )
         } > 0
     }
+
+    override fun markExhausted(id: Long, owner: String, claimToken: String, error: String, now: Long): Boolean =
+        update<ScheduleTriggerOutboxEntity> {
+            ScheduleTriggerOutboxEntity::status set TriggerOutboxStatus.CANCELLED.name
+            ScheduleTriggerOutboxEntity::claimOwner set null
+            ScheduleTriggerOutboxEntity::claimToken set null
+            ScheduleTriggerOutboxEntity::claimUntil set null
+            ScheduleTriggerOutboxEntity::lastError set error.take(1_000)
+            ScheduleTriggerOutboxEntity::updateTime set now
+            where(
+                (ScheduleTriggerOutboxEntity::id eq id) and
+                    (ScheduleTriggerOutboxEntity::status eq TriggerOutboxStatus.PROCESSING.name) and
+                    (ScheduleTriggerOutboxEntity::claimOwner eq owner) and
+                    (ScheduleTriggerOutboxEntity::claimToken eq claimToken) and
+                    (ScheduleTriggerOutboxEntity::claimUntil gt now)
+            )
+        } > 0
 
     override fun cancelPendingByJobId(jobId: Long, now: Long, includeManual: Boolean): Int = update<ScheduleTriggerOutboxEntity> {
         ScheduleTriggerOutboxEntity::status set TriggerOutboxStatus.CANCELLED.name

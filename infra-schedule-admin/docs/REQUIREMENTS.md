@@ -41,7 +41,7 @@
 - `MANUAL`：管理员维护一个或多个固定地址。
 - `AUTO_REGISTER`：执行器通过心跳注册实例地址，超过 `heartbeat-timeout-millis` 未上报的地址不参与路由。
 
-执行器被禁用后不再参与任务选择。没有候选节点或执行器明确拒绝时会写入失败执行日志；`FAILOVER` / `BUSYOVER` 的探活只要存在网络或协议未知节点，就保留 Outbox 并按退避重试，不能把暂时不可达误判为确定失败。上述处理不会阻塞其他任务。
+执行器被禁用后不再参与任务选择。没有候选节点或执行器明确拒绝时会写入失败执行日志；`FAILOVER` / `BUSY_OVER` 的探活只要存在网络或协议未知节点，就保留 Outbox 并按退避重试，不能把暂时不可达误判为确定失败。上述处理不会阻塞其他任务。
 
 ### 3.1 路由策略
 
@@ -55,10 +55,10 @@
 | `LEAST_FREQUENTLY_USED` | 选择 MySQL 共享统计中使用次数最少的节点。 |
 | `LEAST_RECENTLY_USED` | 选择 MySQL 共享统计中最久未被选择的节点。 |
 | `FAILOVER` | 按顺序调用 `/beat`，选择第一个确认可达的节点。 |
-| `BUSYOVER` | 按顺序调用 `/idleBeat`，选择第一个确认空闲的节点。 |
+| `BUSY_OVER` | 按顺序调用 `/idleBeat`，选择第一个确认空闲的节点。 |
 | `SHARDING_BROADCAST` | 向所有候选节点发送一次，并传递 `shardIndex` / `shardTotal`。 |
 
-`ROUND`、`LEAST_FREQUENTLY_USED` 和 `LEAST_RECENTLY_USED` 依赖 MySQL 中的共享游标或统计表，因此多 Admin 节点的决策保持一致。`FAILOVER` 与 `BUSYOVER` 的网络探测失败视为该节点不可选，不等待网络恢复。
+`ROUND`、`LEAST_FREQUENTLY_USED` 和 `LEAST_RECENTLY_USED` 依赖 MySQL 中的共享游标或统计表，因此多 Admin 节点的决策保持一致。`FAILOVER` 与 `BUSY_OVER` 的网络探测失败视为该节点不可选，不等待网络恢复。
 
 ## 4. 阻塞策略
 
@@ -146,7 +146,7 @@ infra:
 | 执行器网络超时 | `/run`、`/beat`、`/idleBeat`、`/running`、`/cancel` 分别超时、401、5xx 或返回空响应时，不阻塞扫描线程；任务级超时不能被更短的 HTTP 超时提前误判。 |
 | 执行器失联与回调乱序 | 心跳中断、进程崩溃、地址变更、旧节点回调、started/finish/业务日志乱序或重复到达时，只在确认任务不存在后标记 `LOST`，终态不被旧回调覆盖。 |
 | 阻塞队列堆积 | `SERIAL` 队列达到上限、`DISCARD_LATER` 高频丢弃、`COVER_EARLY` 中 Handler 忽略中断时，不能形成并发覆盖、无限等待或未收口日志。 |
-| 路由策略异常 | 空执行器、禁用执行器、手动地址不可达、自动注册地址过期、广播部分失败、FAILOVER/BUSYOVER 探测失败、ROUND/LFU/LRU 多节点并发更新时，结果和日志应可解释且不阻塞其他任务。 |
+| 路由策略异常 | 空执行器、禁用执行器、手动地址不可达、自动注册地址过期、广播部分失败、FAILOVER/BUSY_OVER 探测失败、ROUND/LFU/LRU 多节点并发更新时，结果和日志应可解释且不阻塞其他任务。 |
 | 任务停用、更新和删除 | 与任务领取、Outbox 处理、工作线程启动、执行器排队/运行并发发生时，未开始触发必须撤销；已开始执行的取消应按日志 ID 精确发出，不能误取消同任务其他实例。 |
 | 常驻任务 | 长时间运行、重复触发、停用、手动取消、超时和执行器重启时，确认策略符合预期；`DISCARD_LATER` 不生成无意义日志，`COVER_EARLY` 仅在旧任务确认退出后启动新任务。 |
 | 日志与 Outbox 清理竞态 | 清理与执行器 started/finish/追加日志回调并发时，活跃记录不得删除；已完成记录按批清理，不产生长事务、锁等待或表无限增长。 |

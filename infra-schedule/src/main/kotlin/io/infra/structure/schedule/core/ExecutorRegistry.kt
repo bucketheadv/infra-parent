@@ -120,6 +120,10 @@ class ExecutorRegistry(
     fun heartbeats(executorGroup: String): List<ExecutorHeartbeat> =
         heartbeatRepository.list(executorGroup, System.currentTimeMillis(), heartbeatTimeoutMillis)
 
+    /** 判断指定 HTTP 目标地址当前是否仍处于已启用且在线的路由集合中。 */
+    fun isAddressAlive(address: String): Boolean =
+        heartbeatRepository.isAddressAlive(address, System.currentTimeMillis(), heartbeatTimeoutMillis)
+
     /** 返回已登记节点，用于后台管理和任务执行器选择。 */
     fun registeredExecutors(executorGroup: String): List<ExecutorHeartbeat> =
         heartbeatRepository.listRegistered(executorGroup)
@@ -181,7 +185,7 @@ class ExecutorRegistry(
 
     /**
      * 在候选地址节点上应用路由策略（对齐 xxl-job）。
-     * [FAILOVER] / [BUSYOVER] 返回全部有序候选，由调度侧按 beat / idleBeat 挑选第一个可用节点。
+     * [FAILOVER] / [BUSY_OVER] 返回全部有序候选，由调度侧按 beat / idleBeat 挑选第一个可用节点。
      * [SHARDING_BROADCAST] 返回全部候选。
      */
     fun applyRoute(
@@ -194,7 +198,7 @@ class ExecutorRegistry(
         when (strategy) {
             RouteStrategy.SHARDING_BROADCAST,
             RouteStrategy.FAILOVER,
-            RouteStrategy.BUSYOVER -> return candidates
+            RouteStrategy.BUSY_OVER -> return candidates
             else -> Unit
         }
         val selected = when (strategy) {
@@ -209,7 +213,7 @@ class ExecutorRegistry(
             RouteStrategy.LEAST_FREQUENTLY_USED -> selectLfu(candidates)
             RouteStrategy.LEAST_RECENTLY_USED -> selectLru(candidates)
             RouteStrategy.FAILOVER,
-            RouteStrategy.BUSYOVER,
+            RouteStrategy.BUSY_OVER,
             RouteStrategy.SHARDING_BROADCAST -> error("已提前处理的路由策略: $strategy")
         }
         recordUse(selected)

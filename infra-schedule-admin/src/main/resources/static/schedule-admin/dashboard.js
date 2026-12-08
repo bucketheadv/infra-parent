@@ -299,7 +299,7 @@
             LEAST_FREQUENTLY_USED: "最不经常使用",
             LEAST_RECENTLY_USED: "最近最久未使用",
             FAILOVER: "故障转移",
-            BUSYOVER: "忙碌转移",
+            BUSY_OVER: "忙碌转移",
             SHARDING_BROADCAST: "分片广播",
             BROADCAST: "分片广播"
         };
@@ -412,7 +412,39 @@
             }
             populateExecutorSelect(job?.executorId);
             toggleScheduleFields();
+            updateResidentWarning();
             jobDialog.showModal();
+        }
+
+        function updateResidentWarning() {
+            const box = document.querySelector("#resident-warning");
+            if (!box) return;
+            const isResident = document.querySelector("#resident")?.value === "true";
+            if (!isResident) {
+                box.hidden = true;
+                box.innerHTML = "";
+                return;
+            }
+            const blockStrategy = document.querySelector("#block-strategy")?.value;
+            const routeStrategy = document.querySelector("#route-strategy")?.value;
+            const timeoutSeconds = Number(document.querySelector("#timeout-seconds")?.value || 0);
+            const tips = [];
+            if (blockStrategy === "COVER_EARLY") {
+                tips.push("阻塞策略为「覆盖之前」，下次定时触发会主动中止正在运行的常驻实例；若需保持持续运行，建议改用「丢弃后续」。");
+            }
+            if (timeoutSeconds > 0) {
+                tips.push(`已设置有限超时（${timeoutSeconds} 秒），到期后调度中心会主动中止常驻实例；设为 0 表示不限制执行时长。`);
+            }
+            if (["ROUND", "RANDOM", "LEAST_FREQUENTLY_USED", "LEAST_RECENTLY_USED", "BUSY_OVER", "SHARDING_BROADCAST"].includes(routeStrategy)) {
+                tips.push("当前路由策略在多实例执行器下可能将后续触发分发到其他节点并同时拉起多份常驻实例；若需单实例常驻，建议配合「故障转移 / 第一个 / 一致性HASH」与「丢弃后续」。");
+            }
+            if (!tips.length) {
+                box.hidden = true;
+                box.innerHTML = "";
+                return;
+            }
+            box.innerHTML = `<div class="form-warning-title">常驻任务配置提示（不阻止保存）</div><ul>${tips.map(tip => `<li>${escapeHtml(tip)}</li>`).join("")}</ul>`;
+            box.hidden = false;
         }
 
         function toggleScheduleFields() {
@@ -614,6 +646,11 @@
         executorFilter.addEventListener("change", renderJobs);
         statusFilter.addEventListener("change", renderJobs);
         document.querySelector("#schedule-type").addEventListener("change", toggleScheduleFields);
+        ["#resident", "#block-strategy", "#route-strategy"].forEach(selector => {
+            document.querySelector(selector)?.addEventListener("change", updateResidentWarning);
+        });
+        document.querySelector("#timeout-seconds")?.addEventListener("input", updateResidentWarning);
+        document.querySelector("#timeout-seconds")?.addEventListener("change", updateResidentWarning);
         document.querySelector("#preview-cron-next").addEventListener("click", () => previewCronNextTriggers());
         document.querySelectorAll("[data-close-dialog]").forEach(button => button.addEventListener("click", () => jobDialog.close()));
         document.querySelector("[data-close-logs]").addEventListener("click", () => logsDialog.close());
