@@ -7,6 +7,8 @@
     <title th:text="'链路详情 · Infra Trace'">链路详情 · Infra Trace</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/trace-admin/favicon.svg}" href="/trace-admin/favicon.svg">
     <link rel="stylesheet" th:href="@{/trace-admin/trace.css(v=${#dates.createNow().time})}">
+    <link rel="stylesheet" th:href="@{/trace-admin/theme-google.css(v=${#dates.createNow().time})}">
+    <script>try{if(localStorage.getItem("infra-trace-theme")==="google")document.documentElement.dataset.theme="google";}catch(e){}</script>
 </head>
 <body data-page="detail">
 <div class="app-shell">
@@ -19,9 +21,15 @@
             <a class="nav-item" th:href="@{/}">链路列表</a>
             <a class="nav-item" th:href="@{/topology}">服务拓扑</a>
         </nav>
-        <div class="topbar-footer">
-            <span class="live-dot"></span>
-            追踪采集运行中
+        <div class="topbar-right">
+            <div class="theme-switcher" role="group" aria-label="界面风格">
+                <button class="theme-btn active" type="button" data-theme-choice="default" aria-pressed="true">默认</button>
+                <button class="theme-btn" type="button" data-theme-choice="google" aria-pressed="false"><span class="g-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Google</button>
+            </div>
+            <div class="topbar-footer">
+                <span class="live-dot"></span>
+                追踪采集运行中
+            </div>
         </div>
     </header>
 
@@ -123,6 +131,7 @@
     </div>
 </div>
 
+<script th:src="@{/trace-admin/theme.js(v=${#dates.createNow().time})}"></script>
 <script th:src="@{/trace-admin/trace.js(v=${#dates.createNow().time})}"></script>
 </body>
 </html>

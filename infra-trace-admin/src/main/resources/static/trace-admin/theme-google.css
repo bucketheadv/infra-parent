@@ -1,0 +1,708 @@
+@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500;600&display=swap");
+
+/* ══════════════════════════════════════════════════════════════
+   Google Cloud Console / Cloud Trace 主题
+   仅在 :root[data-theme="google"] 生效，与默认浅色主题完全隔离
+   ══════════════════════════════════════════════════════════════ */
+
+:root[data-theme="google"] {
+    color-scheme: light;
+    --bg: #f8f9fa;
+    --bg-deep: #f1f3f4;
+    --surface: #ffffff;
+    --surface-2: #f8f9fa;
+    --surface-3: #e8eaed;
+    --border: #dadce0;
+    --border-soft: #e8eaed;
+    --ink: #3c4043;
+    --ink-strong: #202124;
+    --muted: #5f6368;
+    --muted-2: #80868b;
+    --accent: #1a73e8;
+    --accent-2: #1765cc;
+    --accent-ink: #ffffff;
+    --emerald: #188038;
+    --success: #188038;
+    --warning: #e37400;
+    --danger: #d93025;
+    --shadow-sm: 0 1px 2px rgba(60, 64, 67, .08), 0 1px 3px 1px rgba(60, 64, 67, .04);
+    --shadow-md: 0 4px 16px rgba(60, 64, 67, .16), 0 1px 3px rgba(60, 64, 67, .1);
+    --glow: 0 0 0 1px rgba(26, 115, 232, .24);
+    --radius: 8px;
+    --radius-sm: 4px;
+    font-family: "Google Sans", "Roboto", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-theme="google"] body {
+    background: #f8f9fa;
+    color: var(--ink);
+}
+
+:root[data-theme="google"] .mono,
+:root[data-theme="google"] .trace-id-cell,
+:root[data-theme="google"] .code-block,
+:root[data-theme="google"] .log-row,
+:root[data-theme="google"] .mt-node,
+:root[data-theme="google"] .topo-node-name,
+:root[data-theme="google"] .topo-edge-pill-text {
+    font-family: "Roboto Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ── 顶部 Cloud Console 导航栏 ──────────────────────────────── */
+:root[data-theme="google"] .topbar {
+    min-height: 54px;
+    background: #ffffff;
+    backdrop-filter: none;
+    border-bottom: 1px solid #dadce0;
+    box-shadow: 0 1px 2px rgba(60, 64, 67, .08);
+}
+
+:root[data-theme="google"] .brand {
+    color: #202124;
+    font-weight: 500;
+    font-size: 16px;
+    letter-spacing: 0;
+    margin-right: 28px;
+}
+
+:root[data-theme="google"] .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 2px solid #4285f4;
+    border-top-color: #ea4335;
+    border-right-color: #4285f4;
+    border-bottom-color: #34a853;
+    border-left-color: #fbbc04;
+    color: #202124;
+    background: #ffffff;
+    box-shadow: none;
+    font-weight: 700;
+    font-size: 11px;
+}
+
+:root[data-theme="google"] .navigation {
+    gap: 4px;
+    align-self: stretch;
+}
+
+:root[data-theme="google"] .nav-item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 100%;
+    padding: 0 14px;
+    border-radius: 4px 4px 0 0;
+    color: #5f6368;
+    font-size: 13px;
+    font-weight: 500;
+    transform: none;
+}
+
+:root[data-theme="google"] .nav-item:hover {
+    color: #202124;
+    background: #f1f3f4;
+    transform: none;
+}
+
+:root[data-theme="google"] .nav-item.active {
+    color: #1a73e8;
+    background: transparent;
+    box-shadow: none;
+    font-weight: 600;
+}
+
+:root[data-theme="google"] .nav-item.active::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: #1a73e8;
+}
+
+:root[data-theme="google"] .topbar-footer {
+    color: #5f6368;
+    font-size: 12px;
+}
+
+:root[data-theme="google"] .live-dot {
+    background: #188038;
+    box-shadow: 0 0 0 0 rgba(24, 128, 56, .4);
+}
+
+:root[data-theme="google"] .theme-switcher {
+    border-color: #dadce0;
+    background: #f1f3f4;
+    border-radius: 6px;
+}
+
+:root[data-theme="google"] .theme-btn {
+    border-radius: 4px;
+    color: #5f6368;
+}
+
+:root[data-theme="google"] .theme-btn.active {
+    color: #1a73e8;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(60, 64, 67, .16);
+}
+
+/* ── 页头与排版 ─────────────────────────────────────────────── */
+:root[data-theme="google"] .main-content {
+    padding-top: 20px;
+}
+
+:root[data-theme="google"] .page-header {
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #dadce0;
+}
+
+:root[data-theme="google"] .eyebrow {
+    color: #5f6368;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: .08em;
+}
+
+:root[data-theme="google"] h1 {
+    font-size: 22px;
+    font-weight: 500;
+    letter-spacing: -.15px;
+    color: #202124;
+}
+
+:root[data-theme="google"] h2 {
+    font-size: 14px;
+    font-weight: 500;
+    color: #202124;
+}
+
+/* ── Google Material 按钮与输入控件 ─────────────────────────── */
+:root[data-theme="google"] .primary-button,
+:root[data-theme="google"] .secondary-button,
+:root[data-theme="google"] .icon-button {
+    border-radius: 4px;
+}
+
+:root[data-theme="google"] .primary-button {
+    background: #1a73e8;
+    color: #ffffff;
+    font-weight: 500;
+    letter-spacing: .01em;
+    box-shadow: 0 1px 2px rgba(60, 64, 67, .24);
+}
+
+:root[data-theme="google"] .primary-button:hover {
+    background: #1765cc;
+    box-shadow: 0 1px 3px rgba(60, 64, 67, .3), 0 4px 8px 3px rgba(60, 64, 67, .12);
+    transform: none;
+}
+
+:root[data-theme="google"] .secondary-button {
+    border-color: #dadce0;
+    color: #1a73e8;
+    background: #ffffff;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .secondary-button:hover {
+    border-color: #d2e3fc;
+    background: #f6fafe;
+    color: #174ea6;
+}
+
+:root[data-theme="google"] .icon-button {
+    border-color: #dadce0;
+    color: #5f6368;
+    background: #ffffff;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .icon-button:hover {
+    color: #1a73e8;
+    border-color: #d2e3fc;
+    background: #f6fafe;
+    box-shadow: none;
+}
+
+/* ── 筛选栏与 Chips ─────────────────────────────────────────── */
+:root[data-theme="google"] .log-filter-shell {
+    background: #ffffff;
+    border: 1px solid #dadce0;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 14px 16px;
+}
+
+:root[data-theme="google"] .log-chip {
+    border-radius: 6px;
+    border: 1px solid #dadce0;
+    color: #3c4043;
+    background: #ffffff;
+    font-weight: 500;
+    padding: 5px 11px;
+}
+
+:root[data-theme="google"] .log-chip:hover {
+    background: #f1f3f4;
+    border-color: #dadce0;
+    color: #202124;
+}
+
+:root[data-theme="google"] .log-chip.active {
+    color: #1967d2;
+    border-color: #d2e3fc;
+    background: #e8f0fe;
+    font-weight: 600;
+}
+
+:root[data-theme="google"] .log-filter-grid input,
+:root[data-theme="google"] .log-filter-grid select,
+:root[data-theme="google"] .search-field input,
+:root[data-theme="google"] .time-input-group {
+    border-radius: 4px;
+    border-color: #dadce0;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .log-filter-grid input:focus,
+:root[data-theme="google"] .search-field input:focus,
+:root[data-theme="google"] .time-input-group:focus-within {
+    border-color: #1a73e8;
+    box-shadow: inset 0 0 0 1px #1a73e8;
+}
+
+/* ── Google Cloud Monitoring 指标卡片 ───────────────────────── */
+:root[data-theme="google"] .metrics {
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+:root[data-theme="google"] .metric {
+    min-height: 112px;
+    padding: 14px 16px 12px;
+    border: 1px solid #dadce0;
+    border-radius: 8px;
+    background: #ffffff;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .metric:hover {
+    transform: none;
+    border-color: #bdc1c6;
+    box-shadow: 0 1px 3px rgba(60, 64, 67, .14);
+}
+
+:root[data-theme="google"] .metric::before {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 3px;
+    background: var(--metric-color);
+}
+
+:root[data-theme="google"] .metric::after {
+    display: none;
+}
+
+:root[data-theme="google"] .metric-total { --metric-color: #1a73e8; }
+:root[data-theme="google"] .metric-spans { --metric-color: #188038; }
+:root[data-theme="google"] .metric-services { --metric-color: #12b5cb; }
+:root[data-theme="google"] .metric-failed { --metric-color: #d93025; }
+
+:root[data-theme="google"] .metric-icon {
+    border-radius: 6px;
+    border-color: transparent;
+    background: color-mix(in srgb, var(--metric-color) 11%, #ffffff);
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .metric-badge {
+    border-radius: 4px;
+    border-color: transparent;
+    background: #f1f3f4;
+    color: #5f6368;
+    font-weight: 600;
+}
+
+:root[data-theme="google"] .metric strong {
+    font-size: 30px;
+    font-weight: 500;
+    letter-spacing: -.5px;
+    color: #202124;
+}
+
+:root[data-theme="google"] .metric-note {
+    max-width: 100%;
+    color: #5f6368;
+}
+
+:root[data-theme="google"] .metric-note i {
+    box-shadow: none;
+}
+
+/* ── 面板与高密度数据表 ─────────────────────────────────────── */
+:root[data-theme="google"] .panel {
+    border: 1px solid #dadce0;
+    border-radius: 8px;
+    background: #ffffff;
+    box-shadow: none;
+    margin-bottom: 16px;
+}
+
+:root[data-theme="google"] .panel-header,
+:root[data-theme="google"] .topo-toolbar {
+    background: #ffffff;
+    border-bottom: 1px solid #e8eaed;
+    padding: 13px 18px;
+}
+
+:root[data-theme="google"] th {
+    padding: 10px 16px;
+    background: #f8f9fa;
+    color: #5f6368;
+    border-bottom: 1px solid #dadce0;
+    font-weight: 600;
+    letter-spacing: .02em;
+    text-transform: none;
+    font-size: 12px;
+}
+
+:root[data-theme="google"] td {
+    padding: 10px 16px;
+    border-bottom: 1px solid #e8eaed;
+    font-size: 12.5px;
+    color: #202124;
+}
+
+:root[data-theme="google"] tbody tr:hover {
+    background: #f1f3f4;
+}
+
+:root[data-theme="google"] .tag {
+    border-radius: 4px;
+    color: #1967d2;
+    background: #e8f0fe;
+    border: 1px solid #d2e3fc;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .status {
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .status.ok {
+    color: #137333;
+    background: #e6f4ea;
+    border-color: #ceead6;
+}
+
+:root[data-theme="google"] .status.err {
+    color: #c5221f;
+    background: #fce8e6;
+    border-color: #fad2cf;
+}
+
+/* ── Cloud Trace 详情瀑布图与日志 ───────────────────────────── */
+:root[data-theme="google"] .method-tree {
+    background: #f8f9fa;
+    border-color: #dadce0;
+    border-radius: 4px;
+}
+
+:root[data-theme="google"] .wf-row {
+    border-radius: 4px;
+    padding: 7px 10px;
+    border-bottom: 1px solid #f1f3f4;
+}
+
+:root[data-theme="google"] .wf-row:hover {
+    background: #f1f3f4;
+}
+
+:root[data-theme="google"] .wf-row.selected {
+    background: #e8f0fe;
+    box-shadow: inset 3px 0 0 #1a73e8;
+}
+
+:root[data-theme="google"] .wf-bar-wrap {
+    background: repeating-linear-gradient(90deg, transparent 0, transparent calc(10% - 1px), #e8eaed calc(10% - 1px), #e8eaed 10%);
+    border-radius: 2px;
+}
+
+:root[data-theme="google"] .wf-bar,
+:root[data-theme="google"] .legend-bar.ok {
+    border-radius: 2px;
+    background: #4285f4;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .wf-bar.error,
+:root[data-theme="google"] .legend-bar.err {
+    background: #ea4335;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .legend-bar.slow {
+    background: #f9ab00;
+}
+
+:root[data-theme="google"] .code-block {
+    background: #f8f9fa;
+    border-color: #dadce0;
+    border-radius: 4px;
+    color: #202124;
+}
+
+:root[data-theme="google"] .code-error,
+:root[data-theme="google"] .log-exception {
+    background: #fce8e6;
+    border-color: #f6aea9;
+    color: #a50e0e;
+    border-radius: 4px;
+}
+
+:root[data-theme="google"] .log-row:hover {
+    background: #f1f3f4;
+}
+
+:root[data-theme="google"] .log-level-info { color: #1a73e8; }
+:root[data-theme="google"] .log-level-warn { color: #e37400; }
+:root[data-theme="google"] .log-level-error { color: #d93025; }
+:root[data-theme="google"] .log-level-debug { color: #188038; }
+
+/* ── Cloud Trace 拓扑工作台适配 ─────────────────────────────── */
+:root[data-theme="google"] .topo-range-group,
+:root[data-theme="google"] .topo-segmented {
+    border-radius: 4px;
+    border-color: #dadce0;
+    background: #f1f3f4;
+    box-shadow: none;
+}
+
+:root[data-theme="google"] .topo-range-btn,
+:root[data-theme="google"] .topo-seg-btn {
+    border-radius: 3px;
+    font-weight: 500;
+    color: #5f6368;
+}
+
+:root[data-theme="google"] .topo-range-btn.active,
+:root[data-theme="google"] .topo-seg-btn.active {
+    color: #1967d2;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(60, 64, 67, .16);
+}
+
+:root[data-theme="google"] .topo-toggle-btn {
+    border-radius: 4px;
+    border-color: #dadce0;
+    box-shadow: none;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .topo-toggle-btn.active {
+    border-color: #f6aea9;
+    color: #c5221f;
+    background: #fce8e6;
+}
+
+:root[data-theme="google"] .topo-stage {
+    background-color: #f8f9fa;
+    background-image:
+        linear-gradient(to right, rgba(218, 220, 224, .45) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(218, 220, 224, .45) 1px, transparent 1px);
+    background-size: 28px 28px;
+}
+
+:root[data-theme="google"] .topo-float-legend,
+:root[data-theme="google"] .topo-float-hint {
+    border-radius: 4px;
+    border-color: #dadce0;
+    background: rgba(255, 255, 255, .95);
+    backdrop-filter: none;
+    box-shadow: 0 1px 3px rgba(60, 64, 67, .12);
+    color: #5f6368;
+}
+
+:root[data-theme="google"] .topo-zoom-controls {
+    border-radius: 4px;
+    border-color: #dadce0;
+    background: #ffffff;
+    backdrop-filter: none;
+    box-shadow: 0 1px 3px rgba(60, 64, 67, .16);
+}
+
+:root[data-theme="google"] .topo-zoom-btn {
+    border-radius: 3px;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .topo-zoom-btn:hover {
+    background: #e8f0fe;
+    color: #1a73e8;
+}
+
+:root[data-theme="google"] .topo-dot.in,
+:root[data-theme="google"] .svc-pill[data-role="in"] { background: #1a73e8; }
+:root[data-theme="google"] .topo-dot.mid,
+:root[data-theme="google"] .svc-pill[data-role="mid"] { background: #f9ab00; }
+:root[data-theme="google"] .topo-dot.out,
+:root[data-theme="google"] .svc-pill[data-role="out"] { background: #188038; }
+
+:root[data-theme="google"] .topo-node-card {
+    stroke: #dadce0;
+}
+
+:root[data-theme="google"] .topo-node:hover .topo-node-card,
+:root[data-theme="google"] .topo-node.hl .topo-node-card,
+:root[data-theme="google"] .topo-node.selected .topo-node-card {
+    stroke: #1a73e8;
+}
+
+:root[data-theme="google"] .topo-node.selected .topo-node-card {
+    fill: #f8fbff;
+}
+
+:root[data-theme="google"] .topo-node.has-error .topo-node-card {
+    stroke: #f28b82;
+}
+
+:root[data-theme="google"] .topo-node.has-error:hover .topo-node-card,
+:root[data-theme="google"] .topo-node.has-error.selected .topo-node-card {
+    stroke: #d93025;
+}
+
+:root[data-theme="google"] .topo-node-name {
+    fill: #202124;
+    font-weight: 600;
+}
+
+:root[data-theme="google"] .topo-node-meta {
+    fill: #5f6368;
+}
+
+:root[data-theme="google"] .topo-node-err-text {
+    fill: #c5221f;
+}
+
+:root[data-theme="google"] .topo-edge-pill-bg {
+    stroke: #dadce0;
+}
+
+:root[data-theme="google"] .topo-link-g:hover .topo-edge-pill-bg,
+:root[data-theme="google"] .topo-link-g.selected .topo-edge-pill-bg {
+    stroke: #1a73e8;
+}
+
+:root[data-theme="google"] .topo-link-g.is-error .topo-edge-pill-bg {
+    stroke: #f28b82;
+}
+
+:root[data-theme="google"] .topo-inspector {
+    border-radius: 8px;
+    border-color: #dadce0;
+    background: #ffffff;
+    backdrop-filter: none;
+    box-shadow: 0 4px 16px rgba(60, 64, 67, .18);
+}
+
+:root[data-theme="google"] .topo-inspector-head {
+    background: #f8f9fa;
+    border-bottom: 1px solid #dadce0;
+}
+
+:root[data-theme="google"] .topo-inspector-badge {
+    border-radius: 4px;
+    color: #1967d2;
+    background: #e8f0fe;
+    border-color: #d2e3fc;
+}
+
+:root[data-theme="google"] .topo-inspector-badge.is-err {
+    color: #c5221f;
+    background: #fce8e6;
+    border-color: #fad2cf;
+}
+
+:root[data-theme="google"] .inspector-kpi {
+    border-radius: 4px;
+    border-color: #e8eaed;
+    background: #f8f9fa;
+}
+
+:root[data-theme="google"] .inspector-rel-item {
+    border-radius: 4px;
+    border-color: #e8eaed;
+}
+
+:root[data-theme="google"] .inspector-rel-item:hover {
+    border-color: #d2e3fc;
+    background: #f6fafe;
+}
+
+:root[data-theme="google"] .inspector-health-fill {
+    background: #188038;
+}
+
+:root[data-theme="google"] tbody tr.topo-table-row.active {
+    background: #e8f0fe;
+    box-shadow: inset 3px 0 0 #1a73e8;
+}
+
+:root[data-theme="google"] .rate-badge {
+    border-radius: 4px;
+    font-weight: 500;
+}
+
+:root[data-theme="google"] .rate-badge.ok {
+    color: #137333;
+    background: #e6f4ea;
+}
+
+:root[data-theme="google"] .rate-badge.err {
+    color: #c5221f;
+    background: #fce8e6;
+}
+
+:root[data-theme="google"] .latency-bar-fill { background: #1a73e8; }
+:root[data-theme="google"] .latency-bar-fill.slow { background: #f9ab00; }
+:root[data-theme="google"] .latency-bar-fill.very-slow { background: #d93025; }
+
+/* ── Toast 与堆栈弹窗 ───────────────────────────────────────── */
+:root[data-theme="google"] .toast {
+    border-radius: 4px;
+    border: 0;
+    border-left: 0;
+    background: #323232;
+    color: #ffffff;
+    font-weight: 400;
+    box-shadow: 0 3px 5px -1px rgba(0, 0, 0, .2), 0 6px 10px 0 rgba(0, 0, 0, .14);
+}
+
+:root[data-theme="google"] .toast.error {
+    background: #c5221f;
+    color: #ffffff;
+}
+
+:root[data-theme="google"] .modal {
+    border-radius: 8px;
+    border-color: #dadce0;
+    box-shadow: 0 8px 28px rgba(60, 64, 67, .28);
+}
+
+:root[data-theme="google"] .modal-header {
+    background: #ffffff;
+    border-bottom: 1px solid #dadce0;
+}
+
+:root[data-theme="google"] .modal-body {
+    background: #fce8e6;
+    color: #a50e0e;
+}

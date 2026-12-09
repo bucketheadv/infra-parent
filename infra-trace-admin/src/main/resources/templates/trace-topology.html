@@ -7,6 +7,8 @@
     <title th:text="${pageTitle} + ' · Infra Trace'">服务拓扑 · Infra Trace</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/trace-admin/favicon.svg}" href="/trace-admin/favicon.svg">
     <link rel="stylesheet" th:href="@{/trace-admin/trace.css(v=${#dates.createNow().time})}">
+    <link rel="stylesheet" th:href="@{/trace-admin/theme-google.css(v=${#dates.createNow().time})}">
+    <script>try{if(localStorage.getItem("infra-trace-theme")==="google")document.documentElement.dataset.theme="google";}catch(e){}</script>
 </head>
 <body data-page="topology">
 <div class="app-shell">
@@ -19,9 +21,15 @@
             <a class="nav-item" th:href="@{/}">链路列表</a>
             <a class="nav-item active" th:href="@{/topology}">服务拓扑</a>
         </nav>
-        <div class="topbar-footer">
-            <span class="live-dot"></span>
-            追踪采集运行中
+        <div class="topbar-right">
+            <div class="theme-switcher" role="group" aria-label="界面风格">
+                <button class="theme-btn active" type="button" data-theme-choice="default" aria-pressed="true">默认</button>
+                <button class="theme-btn" type="button" data-theme-choice="google" aria-pressed="false"><span class="g-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Google</button>
+            </div>
+            <div class="topbar-footer">
+                <span class="live-dot"></span>
+                追踪采集运行中
+            </div>
         </div>
     </header>
 
@@ -31,59 +39,154 @@
             <div>
                 <p class="eyebrow">分布式追踪</p>
                 <h1>服务拓扑</h1>
-                <p class="subtitle">服务间调用关系、调用量与异常概览</p>
+                <p class="subtitle">交互式服务依赖图谱、健康度分布与耗时洞察</p>
             </div>
-            <div class="toolbar">
-                <label class="search-field"><span class="sr-only">过滤</span>
-                    <input id="filter-service" type="search" placeholder="筛选服务名">
-                </label>
+            <div class="toolbar topo-header-toolbar">
+                <div class="topo-range-group" role="group" aria-label="时间范围">
+                    <button class="topo-range-btn" type="button" data-minutes="15">15m</button>
+                    <button class="topo-range-btn" type="button" data-minutes="60">1h</button>
+                    <button class="topo-range-btn" type="button" data-minutes="360">6h</button>
+                    <button class="topo-range-btn" type="button" data-minutes="1440">24h</button>
+                    <button class="topo-range-btn active" type="button" data-minutes="0">全部</button>
+                </div>
                 <button class="icon-button" type="button" id="refresh" title="刷新拓扑" aria-label="刷新拓扑">↻</button>
             </div>
         </header>
 
+        <section class="metrics topo-metrics" aria-label="拓扑汇总指标">
+            <article class="metric metric-total">
+                <div class="metric-top">
+                    <div class="metric-heading">
+                        <span class="metric-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"></circle><circle cx="5" cy="18" r="2.5"></circle><circle cx="19" cy="18" r="2.5"></circle><path d="M10.8 7.2 6.3 15.8M13.2 7.2l4.5 8.6M7.5 18h9"></path></svg>
+                        </span>
+                        <span class="metric-label">服务节点</span>
+                    </div>
+                    <span class="metric-badge">NODES</span>
+                </div>
+                <div class="metric-value"><strong id="stat-services">-</strong><span>个</span></div>
+                <p class="metric-note"><i></i><span id="stat-services-note">含入口、中间与终端服务</span></p>
+            </article>
+            <article class="metric metric-spans">
+                <div class="metric-top">
+                    <div class="metric-heading">
+                        <span class="metric-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
+                        </span>
+                        <span class="metric-label">调用关系</span>
+                    </div>
+                    <span class="metric-badge">EDGES</span>
+                </div>
+                <div class="metric-value"><strong id="stat-links">-</strong><span>条</span></div>
+                <p class="metric-note"><i></i><span id="stat-links-note">跨服务有向依赖边</span></p>
+            </article>
+            <article class="metric metric-services">
+                <div class="metric-top">
+                    <div class="metric-heading">
+                        <span class="metric-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><path d="M4 17l5-5 4 4 7-8"></path><path d="M16 8h4v4"></path></svg>
+                        </span>
+                        <span class="metric-label">总调用与均耗</span>
+                    </div>
+                    <span class="metric-badge">TRAFFIC</span>
+                </div>
+                <div class="metric-value"><strong id="stat-calls">-</strong><span>次</span></div>
+                <p class="metric-note"><i></i><span id="stat-avg-latency">加权平均耗时 -</span></p>
+            </article>
+            <article class="metric metric-failed">
+                <div class="metric-top">
+                    <div class="metric-heading">
+                        <span class="metric-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.3 4.3 2.9 17.5a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0Z"></path></svg>
+                        </span>
+                        <span class="metric-label">整体异常率</span>
+                    </div>
+                    <span class="metric-badge">ERRORS</span>
+                </div>
+                <div class="metric-value"><strong id="stat-err-rate">-</strong></div>
+                <p class="metric-note"><i></i><span id="stat-err-note">异常调用 0 次</span></p>
+            </article>
+        </section>
+
         <section class="panel topo-panel" aria-labelledby="topo-heading">
-            <div class="panel-header">
-                <div>
-                    <h2 id="topo-heading">调用拓扑</h2>
-                    <p id="topo-label">正在加载拓扑数据</p>
+            <div class="topo-toolbar">
+                <div class="topo-toolbar-left">
+                    <div>
+                        <h2 id="topo-heading">调用拓扑工作台</h2>
+                        <p id="topo-label">正在加载拓扑数据</p>
+                    </div>
                 </div>
-                <div class="topo-legend">
-                    <span><i class="legend-bar ok"></i>成功链路</span>
-                    <span><i class="legend-bar err"></i>异常链路</span>
-                    <span class="legend-dot"><i class="topo-dot in"></i>入口</span>
-                    <span class="legend-dot"><i class="topo-dot mid"></i>中间</span>
-                    <span class="legend-dot"><i class="topo-dot out"></i>终端</span>
-                </div>
-            </div>
-
-            <div class="topo-stats">
-                <div class="topo-stat">
-                    <div class="topo-stat-value" id="stat-services">-</div>
-                    <div class="topo-stat-label">服务节点</div>
-                </div>
-                <div class="topo-stat">
-                    <div class="topo-stat-value" id="stat-links">-</div>
-                    <div class="topo-stat-label">调用关系</div>
-                </div>
-                <div class="topo-stat">
-                    <div class="topo-stat-value" id="stat-calls">-</div>
-                    <div class="topo-stat-label">总调用次数</div>
-                </div>
-                <div class="topo-stat">
-                    <div class="topo-stat-value" id="stat-err-rate">-</div>
-                    <div class="topo-stat-label">整体异常率</div>
+                <div class="topo-toolbar-controls">
+                    <label class="search-field topo-search"><span class="sr-only">筛选服务名</span>
+                        <input id="filter-service" type="search" placeholder="搜索服务名，支持模糊匹配">
+                    </label>
+                    <button class="topo-toggle-btn" type="button" id="toggle-error-only" aria-pressed="false">
+                        <span class="topo-toggle-dot"></span>仅看异常
+                    </button>
+                    <div class="topo-segmented" role="group" aria-label="拓扑布局">
+                        <button class="topo-seg-btn active" type="button" data-layout="layered">分层流向</button>
+                        <button class="topo-seg-btn" type="button" data-layout="radial">环形辐射</button>
+                    </div>
                 </div>
             </div>
 
-            <div class="topo-canvas" id="topo-canvas"></div>
-            <div class="empty-state" id="empty" hidden>暂无跨服务调用数据</div>
+            <div class="topo-stage" id="topo-stage">
+                <div class="topo-canvas" id="topo-canvas" tabindex="0" aria-label="服务调用拓扑画布"></div>
+
+                <div class="topo-float-legend" aria-label="图例">
+                    <span class="topo-legend-item"><i class="topo-dot in"></i>入口</span>
+                    <span class="topo-legend-item"><i class="topo-dot mid"></i>中间</span>
+                    <span class="topo-legend-item"><i class="topo-dot out"></i>终端</span>
+                    <span class="topo-legend-sep"></span>
+                    <span class="topo-legend-item"><i class="legend-bar ok"></i>正常</span>
+                    <span class="topo-legend-item"><i class="legend-bar slow"></i>高耗时</span>
+                    <span class="topo-legend-item"><i class="legend-bar err"></i>异常</span>
+                </div>
+
+                <div class="topo-float-hint">拖拽画布平移 · 滚轮缩放 · 拖动节点可微调布局 · 点击节点或连线查看详情</div>
+
+                <div class="topo-zoom-controls" aria-label="视图缩放控制">
+                    <button class="topo-zoom-btn" type="button" id="zoom-out" title="缩小" aria-label="缩小">−</button>
+                    <span class="topo-zoom-label mono" id="zoom-level">100%</span>
+                    <button class="topo-zoom-btn" type="button" id="zoom-in" title="放大" aria-label="放大">+</button>
+                    <span class="topo-zoom-sep"></span>
+                    <button class="topo-zoom-btn" type="button" id="zoom-fit" title="自适应画布" aria-label="自适应画布">适配</button>
+                    <button class="topo-zoom-btn" type="button" id="zoom-reset" title="重置手动布局" aria-label="重置手动布局">重置</button>
+                </div>
+
+                <aside class="topo-inspector" id="topo-inspector" hidden aria-label="选中详情检视面板">
+                    <div class="topo-inspector-head">
+                        <div class="topo-inspector-title-wrap">
+                            <span class="topo-inspector-badge" id="inspector-badge">服务节点</span>
+                            <h3 class="topo-inspector-title mono" id="inspector-title">-</h3>
+                        </div>
+                        <button class="topo-inspector-close" type="button" id="inspector-close" title="关闭详情" aria-label="关闭详情">×</button>
+                    </div>
+                    <div class="topo-inspector-body" id="inspector-body"></div>
+                </aside>
+
+                <div class="topo-overlay-state" id="topo-loading" hidden>
+                    <div class="topo-spinner" aria-hidden="true"></div>
+                    <p>正在分析跨服务调用拓扑…</p>
+                </div>
+
+                <div class="topo-overlay-state" id="topo-error" hidden>
+                    <p class="topo-error-text" id="topo-error-msg">加载拓扑失败</p>
+                    <button class="secondary-button" type="button" id="topo-retry">重新加载</button>
+                </div>
+
+                <div class="topo-overlay-state" id="empty" hidden>
+                    <p id="empty-text">当前时间范围内暂无跨服务调用数据</p>
+                    <button class="secondary-button" type="button" id="empty-reset" hidden>清空筛选条件</button>
+                </div>
+            </div>
         </section>
 
         <section class="panel" aria-labelledby="topo-table-heading">
             <div class="panel-header">
                 <div>
                     <h2 id="topo-table-heading">调用明细</h2>
-                    <p id="topo-table-label">按调用量降序排列</p>
+                    <p id="topo-table-label">按调用量降序排列 · 悬停或点击行可在拓扑图中同步高亮定位</p>
                 </div>
             </div>
             <div class="table-wrap">
@@ -93,6 +196,7 @@
                         <th>被调方</th>
                         <th>调用次数</th>
                         <th>异常次数</th>
+                        <th>异常率</th>
                         <th>平均耗时</th>
                     </tr></thead>
                     <tbody id="topo-body"></tbody>
@@ -104,6 +208,7 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script th:src="@{/trace-admin/theme.js(v=${#dates.createNow().time})}"></script>
 <script th:src="@{/trace-admin/topology.js(v=${#dates.createNow().time})}"></script>
 </body>
 </html>
