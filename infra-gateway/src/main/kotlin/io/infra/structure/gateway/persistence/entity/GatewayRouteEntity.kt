@@ -10,14 +10,24 @@ data class GatewayRouteEntity(
     /** 路由主键。 */
     @Id(keyType = KeyType.Auto)
     var id: Long? = null,
+    /** 所属后端服务主键。 */
+    var serviceId: Long? = null,
     /** 路由唯一标识（对应 Spring Cloud Gateway 的 RouteDefinition.id）。 */
     var routeId: String = "",
+    /** 路由展示名称。 */
+    var routeName: String = "",
     /** 目标服务地址，例如 lb://order-service 或 http://127.0.0.1:8080。 */
     var uri: String = "",
     /** 路由断言定义 JSON 数组（[{name,args}]）。 */
     var predicatesJson: String = "[]",
     /** 路由过滤器定义 JSON 数组（[{name,args}]）。 */
     var filtersJson: String = "[]",
+    /** 转发超时时间（毫秒）。 */
+    var timeoutMs: Int = 3000,
+    /** 失败重试次数。 */
+    var retries: Int = 0,
+    /** 绑定的插件编码 JSON 数组。 */
+    var pluginCodesJson: String? = "[]",
     /** 路由优先级，数值越小优先级越高。 */
     var order: Int = 0,
     /** 是否启用。 */

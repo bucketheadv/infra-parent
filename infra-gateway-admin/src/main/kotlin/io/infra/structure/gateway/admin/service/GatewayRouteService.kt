@@ -8,17 +8,10 @@ import io.infra.structure.gateway.admin.persistence.entity.GatewayRouteEntity
 import io.infra.structure.gateway.admin.persistence.entity.GatewayBackendServiceEntity
 import io.infra.structure.gateway.admin.persistence.mapper.GatewayBackendServiceMapper
 import io.infra.structure.gateway.admin.persistence.mapper.GatewayRouteMapper
-import io.infra.structure.gateway.admin.properties.GatewayAdminProperties
-import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.ObjectMapper
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
 import java.util.regex.Pattern
 
 /** 网关路由的增删改查与启停管理。 */
@@ -26,14 +19,10 @@ import java.util.regex.Pattern
 class GatewayRouteService(
     private val routeMapper: GatewayRouteMapper,
     private val backendServiceMapper: GatewayBackendServiceMapper,
-    private val properties: GatewayAdminProperties,
+    private val dataPlaneClient: GatewayDataPlaneClient,
+    private val releaseService: GatewayReleaseService,
     private val objectMapper: ObjectMapper
 ) {
-
-    private val log = LoggerFactory.getLogger(GatewayRouteService::class.java)
-    private val httpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofMillis(properties.refreshTimeoutMillis))
-        .build()
 
     /** 查询全部路由，按优先级与主键排序。 */
     fun list(): List<GatewayRouteEntity> =
@@ -61,6 +50,9 @@ class GatewayRouteService(
     fun save(request: SaveRouteRequest): GatewayRouteEntity {
         val predicatesJson = encodeRules(request.predicateRules, RuleKind.PREDICATE)
         val filtersJson = encodeRules(request.filterRules, RuleKind.FILTER)
+        val pluginCodes = request.pluginCodes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val pluginCodesJson = objectMapper.writeValueAsString(pluginCodes)
+        val routeName = request.routeName.trim().ifEmpty { request.routeId.trim() }
         val backendService = request.serviceId?.let(::getBackendService)
             ?: throw IllegalArgumentException("请选择所属后端服务")
         val requestId = request.id
@@ -70,28 +62,38 @@ class GatewayRouteService(
             val entity = GatewayRouteEntity(
                 serviceId = backendService.id,
                 routeId = request.routeId,
+                routeName = routeName,
                 uri = backendService.uri,
                 predicatesJson = predicatesJson,
                 filtersJson = filtersJson,
+                timeoutMs = request.timeoutMs,
+                retries = request.retries,
+                pluginCodesJson = pluginCodesJson,
                 order = request.order,
                 enabled = request.enabled,
                 createTime = now,
                 updateTime = now
             )
             routeMapper.insert(entity)
+            releaseService.recordChange("CREATE", "Route/${entity.routeId}", "新建路由并指向 ${backendService.serviceKey}")
             return entity
         }
         val existing = get(requestId)
         assertRouteIdUnique(request.routeId, requestId)
         existing.routeId = request.routeId
+        existing.routeName = routeName
         existing.serviceId = backendService.id
         existing.uri = backendService.uri
         existing.predicatesJson = predicatesJson
         existing.filtersJson = filtersJson
+        existing.timeoutMs = request.timeoutMs
+        existing.retries = request.retries
+        existing.pluginCodesJson = pluginCodesJson
         existing.order = request.order
         existing.enabled = request.enabled
         existing.updateTime = System.currentTimeMillis()
         routeMapper.update(existing)
+        releaseService.recordChange("UPDATE", "Route/${existing.routeId}", "更新路由规则与绑定插件（${pluginCodes.size} 项）")
         return existing
     }
 
@@ -102,33 +104,24 @@ class GatewayRouteService(
         entity.enabled = enabled
         entity.updateTime = System.currentTimeMillis()
         routeMapper.update(entity)
+        releaseService.recordChange("UPDATE", "Route/${entity.routeId}", if (enabled) "启用路由" else "停用路由")
         return entity
     }
 
     /** 删除路由。 */
     @Transactional
     fun delete(id: Long) {
+        val existing = get(id)
         val deleted = routeMapper.deleteByQuery(QueryWrapper.create().eq("id", id))
         if (deleted == 0) {
             throw IllegalArgumentException("路由不存在：id=$id")
         }
+        releaseService.recordChange("DELETE", "Route/${existing.routeId}", "删除路由规则")
     }
 
     /** 路由变更后通知网关刷新；刷新失败仅告警，不阻断管理操作。 */
     fun notifyGatewayRefresh() {
-        runCatching {
-            val request = HttpRequest.newBuilder(URI.create("${properties.gatewayBaseUrl}/gateway/routes/refresh"))
-                .timeout(Duration.ofMillis(properties.refreshTimeoutMillis))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.noBody())
-                .build()
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) {
-                throw IllegalStateException("网关刷新失败，HTTP ${response.statusCode()}")
-            }
-        }.onFailure { error ->
-            log.warn("通知网关刷新路由失败: {}", error.message)
-        }
+        dataPlaneClient.notifyReload()
     }
 
     /** 将统一规则模型转换为 Gateway 原生的 {name,args} 数组。 */
@@ -185,15 +178,28 @@ class GatewayRouteService(
     private fun toView(entity: GatewayRouteEntity, backendService: GatewayBackendServiceEntity?): GatewayRouteView = GatewayRouteView(
         id = entity.id,
         routeId = entity.routeId,
+        routeName = entity.routeName.ifBlank { entity.routeId },
         serviceId = backendService?.id,
         serviceKey = backendService?.serviceKey ?: "legacy-${entity.id}",
         serviceName = backendService?.serviceName ?: "未归属服务",
         uri = entity.uri,
         predicateRules = decodeRules(entity.routeId, entity.predicatesJson, RuleKind.PREDICATE),
         filterRules = decodeRules(entity.routeId, entity.filtersJson, RuleKind.FILTER),
+        pluginCodes = decodePluginCodes(entity.pluginCodesJson),
+        timeoutMs = entity.timeoutMs,
+        retries = entity.retries,
         order = entity.order,
         enabled = entity.enabled
     )
+
+    private fun decodePluginCodes(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) {
+            return emptyList()
+        }
+        return runCatching {
+            objectMapper.readValue(raw, object : TypeReference<List<String>>() {})
+        }.getOrElse { emptyList() }
+    }
 
     private fun getBackendService(id: Long): GatewayBackendServiceEntity = backendServiceMapper.selectOneByQuery(
         QueryWrapper.create().eq("id", id)

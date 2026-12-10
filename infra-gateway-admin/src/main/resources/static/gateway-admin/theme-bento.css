@@ -1,0 +1,462 @@
+/* =====================================================================
+ * 方案 B：Apple / Bento 网格轻玻璃极光风（Apple Bento Glass）
+ * ===================================================================== */
+
+html[data-theme="bento"] {
+    --gw-max-width: 1400px;
+    --gw-canvas: #f3f6fc;
+    --gw-canvas-subtle: rgba(255, 255, 255, 0.56);
+    --gw-surface: rgba(255, 255, 255, 0.68);
+    --gw-surface-soft: rgba(255, 255, 255, 0.52);
+    --gw-border: rgba(255, 255, 255, 0.84);
+    --gw-border-strong: rgba(37, 99, 235, 0.22);
+    --gw-ink: #111827;
+    --gw-ink-2: #374151;
+    --gw-muted: #6b7280;
+    --gw-faint: #9ca3af;
+    --gw-primary: #2563eb;
+    --gw-primary-soft: rgba(37, 99, 235, 0.11);
+    --gw-primary-border: rgba(37, 99, 235, 0.22);
+    --gw-radius-card: 24px;
+    --gw-radius-well: 16px;
+    --gw-radius-btn: 9999px;
+    --gw-radius-input: 14px;
+    --gw-shadow-card: 0 10px 30px -10px rgba(30, 41, 59, 0.08), 0 2px 6px rgba(15, 23, 42, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --gw-shadow-hover: 0 20px 44px -14px rgba(37, 99, 235, 0.16), 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+html[data-theme="bento"] body {
+    background-color: #f3f6fc;
+    background-image:
+        radial-gradient(640px 520px at 8% 6%, rgba(96, 165, 250, 0.24), transparent 62%),
+        radial-gradient(680px 520px at 90% 8%, rgba(167, 139, 250, 0.22), transparent 62%),
+        radial-gradient(720px 540px at 52% 96%, rgba(45, 212, 191, 0.16), transparent 64%),
+        radial-gradient(500px 420px at 84% 72%, rgba(251, 191, 36, 0.10), transparent 60%);
+    background-attachment: fixed;
+}
+
+/* 顶部浮动灵动岛毛玻璃导航区 */
+html[data-theme="bento"] .gw-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    padding: 14px 32px 8px;
+    background: transparent;
+}
+
+html[data-theme="bento"] .gw-main {
+    padding: 12px 32px 40px;
+}
+
+html[data-theme="bento"] .gw-header-inner {
+    max-width: var(--gw-max-width);
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+html[data-theme="bento"] .gw-header-secondary,
+html[data-theme="bento"] .gw-porcelain-only {
+    display: none;
+}
+
+/* 左侧品牌轻玻璃胶囊 */
+html[data-theme="bento"] .gw-brand-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 14px 6px 8px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+html[data-theme="bento"] .gw-brand-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    border: none;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+}
+
+html[data-theme="bento"] .gw-brand-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.32);
+    flex-shrink: 0;
+}
+
+html[data-theme="bento"] .gw-brand-text {
+    display: flex;
+    flex-direction: column;
+}
+
+html[data-theme="bento"] .gw-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+html[data-theme="bento"] .gw-brand-name {
+    font-size: 14px;
+    font-weight: 750;
+    color: #111827;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+html[data-theme="bento"] .gw-theme-badge {
+    display: none;
+}
+
+html[data-theme="bento"] .gw-brand-sub {
+    font-size: 11px;
+    color: #6b7280;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+html[data-theme="bento"] .gw-v-divider {
+    width: 1px;
+    height: 16px;
+    background: rgba(15, 23, 42, 0.12);
+    flex-shrink: 0;
+}
+
+html[data-theme="bento"] .gw-dataplane-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #374151;
+    white-space: nowrap;
+}
+
+/* 中央灵动岛悬浮导航 Dock */
+html[data-theme="bento"] .gw-nav-dock {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 5px 6px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.04);
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+}
+
+html[data-theme="bento"] .gw-nav-dock::-webkit-scrollbar {
+    display: none;
+}
+
+html[data-theme="bento"] .gw-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 13px;
+    border-radius: 9999px;
+    border: none;
+    background: transparent;
+    color: #4b5563;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme="bento"] .gw-tab:hover {
+    color: #111827;
+    background: rgba(255, 255, 255, 0.65);
+}
+
+html[data-theme="bento"] .gw-tab.active {
+    background: #ffffff;
+    color: #2563eb;
+    font-weight: 650;
+    box-shadow: 0 4px 12px -2px rgba(37, 99, 235, 0.18), 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+html[data-theme="bento"] .gw-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 大圆角轻玻璃 Bento 卡片 */
+html[data-theme="bento"] .gw-card {
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    outline: 1px solid rgba(15, 23, 42, 0.065);
+    padding: 20px 22px;
+}
+
+html[data-theme="bento"] .gw-card-hover:hover {
+    background: rgba(255, 255, 255, 0.86);
+    transform: translateY(-2px);
+}
+
+html[data-theme="bento"] .gw-card-selected {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border-color: rgba(37, 99, 235, 0.45) !important;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22), var(--gw-shadow-hover) !important;
+}
+
+html[data-theme="bento"] .gw-well {
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    outline: 1px solid rgba(15, 23, 42, 0.045);
+}
+
+html[data-theme="bento"] .gw-divider {
+    background: rgba(15, 23, 42, 0.07);
+}
+
+html[data-theme="bento"] .gw-live-chip {
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.74);
+    border-color: rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="bento"] .gw-pill {
+    border-color: transparent;
+    padding: 3px 10px;
+    font-size: 12px;
+    line-height: 16px;
+}
+
+html[data-theme="bento"] .gw-pill-indigo { background: rgba(37, 99, 235, 0.11); color: #1d4ed8; }
+html[data-theme="bento"] .gw-pill-emerald { background: rgba(13, 148, 136, 0.12); color: #0f766e; }
+html[data-theme="bento"] .gw-pill-violet { background: rgba(124, 58, 237, 0.11); color: #6d28d9; }
+html[data-theme="bento"] .gw-pill-amber { background: rgba(217, 119, 6, 0.12); color: #b45309; }
+html[data-theme="bento"] .gw-pill-rose { background: rgba(225, 29, 72, 0.11); color: #be123c; }
+html[data-theme="bento"] .gw-pill-slate { background: rgba(15, 23, 42, 0.06); color: #374151; }
+
+/* Bento 专属极光渐变英雄卡 */
+.gw-bento-hero {
+    border-radius: 26px;
+    padding: 22px 24px;
+    background: linear-gradient(135deg, #1d4ed8 0%, #4f46e5 48%, #7c3aed 100%);
+    color: #ffffff;
+    box-shadow: 0 22px 46px -14px rgba(79, 70, 229, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 18px;
+}
+
+.gw-bento-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(320px 220px at 88% 12%, rgba(255, 255, 255, 0.24), transparent 65%);
+    pointer-events: none;
+}
+
+.gw-bento-hero-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(8px);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.gw-bento-hero-stat {
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(8px);
+    padding: 10px 14px;
+}
+
+/* 圆润苹果风按钮与玻璃控件 */
+html[data-theme="bento"] .gw-btn {
+    padding: 8px 15px;
+    font-size: 12px;
+    line-height: 16px;
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+
+html[data-theme="bento"] .gw-btn-sm {
+    padding: 5px 12px;
+    font-size: 12px;
+    line-height: 16px;
+}
+
+html[data-theme="bento"] .gw-btn:hover:not(:disabled) {
+    background: #ffffff;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(37, 99, 235, 0.15);
+}
+
+html[data-theme="bento"] .gw-btn-primary {
+    background: linear-gradient(135deg, #2563eb 0%, #6366f1 100%);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+html[data-theme="bento"] .gw-btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #1d4ed8 0%, #4f46e5 100%);
+    color: #ffffff;
+    box-shadow: 0 12px 24px -6px rgba(37, 99, 235, 0.56);
+}
+
+html[data-theme="bento"] .gw-btn-danger {
+    background: rgba(255, 241, 242, 0.92);
+    color: var(--gw-rose);
+    border-color: var(--gw-rose-border);
+}
+
+html[data-theme="bento"] .gw-btn-danger:hover:not(:disabled) {
+    background: #ffe4e6;
+    color: #be123c;
+    border-color: #fda4af;
+}
+
+html[data-theme="bento"] .gw-header-actions .gw-btn {
+    height: 34px;
+    padding: 0 14px;
+}
+
+html[data-theme="bento"] .gw-btn-search {
+    padding: 0 13px;
+    color: #1f2937;
+}
+
+html[data-theme="bento"] .gw-btn-search .gw-kbd {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 12px;
+    color: #374151;
+}
+
+html[data-theme="bento"] .gw-theme-switcher {
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme="bento"] .gw-theme-opt {
+    padding: 0 9px;
+}
+
+html[data-theme="bento"] .gw-input,
+html[data-theme="bento"] .gw-select,
+html[data-theme="bento"] .gw-textarea {
+    padding: 8px 12px;
+}
+
+html[data-theme="bento"] .gw-segmented {
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.72);
+}
+
+html[data-theme="bento"] .gw-seg-btn {
+    border-radius: 9999px;
+}
+
+html[data-theme="bento"] .gw-input,
+html[data-theme="bento"] .gw-select,
+html[data-theme="bento"] .gw-textarea {
+    background: rgba(255, 255, 255, 0.84);
+    border-color: rgba(15, 23, 42, 0.09);
+}
+
+html[data-theme="bento"] .gw-input:focus,
+html[data-theme="bento"] .gw-select:focus,
+html[data-theme="bento"] .gw-textarea:focus {
+    background: #ffffff;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.14);
+}
+
+html[data-theme="bento"] .gw-switch {
+    width: 42px;
+    height: 24px;
+    background: rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme="bento"] .gw-switch[aria-checked="true"] {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 8px -2px rgba(16, 185, 129, 0.45);
+}
+
+html[data-theme="bento"] .gw-switch-thumb {
+    width: 18px;
+    height: 18px;
+}
+
+html[data-theme="bento"] .gw-switch[aria-checked="true"] .gw-switch-thumb {
+    transform: translateX(21px);
+}
+
+/* 悬浮圆角毛玻璃抽屉与弹窗 */
+html[data-theme="bento"] .gw-overlay {
+    padding: 12px;
+    background: rgba(15, 23, 42, 0.22);
+    backdrop-filter: blur(8px);
+}
+
+html[data-theme="bento"] .gw-drawer {
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: -12px 16px 48px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme="bento"] .gw-modal {
+    border-radius: 26px;
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+}
+
+@media (max-width: 1220px) {
+    html[data-theme="bento"] .gw-nav-dock {
+        order: 3;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 auto;
+    }
+}
+
+@media (max-width: 760px) {
+    html[data-theme="bento"] .gw-header {
+        padding: 10px 14px 6px;
+    }
+    html[data-theme="bento"] .gw-v-divider,
+    html[data-theme="bento"] .gw-dataplane-pill {
+        display: none;
+    }
+}

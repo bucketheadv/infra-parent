@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org" data-theme="porcelain">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Infra Gateway 现代双主题云原生网关控制台">
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+    <title>Infra Gateway · 现代网关工作台</title>
+    <link rel="icon" type="image/svg+xml" th:href="@{/gateway-admin/favicon.svg(v=2)}" href="/gateway-admin/favicon.svg?v=2">
+    <script>
+        (function () {
+            try {
+                var saved = window.localStorage.getItem("infra-gateway-theme");
+                if (saved === "porcelain" || saved === "bento") {
+                    document.documentElement.setAttribute("data-theme", saved);
+                }
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="stylesheet" th:href="@{/gateway-admin/gateway-tokens.css(v=${#dates.createNow().time})}">
+    <link rel="stylesheet" th:href="@{/gateway-admin/theme-porcelain.css(v=${#dates.createNow().time})}">
+    <link rel="stylesheet" th:href="@{/gateway-admin/theme-bento.css(v=${#dates.createNow().time})}">
+</head>
+<body th:attr="data-initial-view=${initialView},data-gateway-url=${gatewayBaseUrl}">
+    <!-- 顶层导航壳：porcelain 呈现双层通透磨砂顶栏，bento 呈现灵动岛三段悬浮毛玻璃 Dock -->
+    <header class="gw-header" id="gw-header">
+        <div class="gw-header-primary">
+            <div class="gw-header-inner">
+                <!-- 左侧品牌与网关数据面状态胶囊 -->
+                <div class="gw-brand-cluster">
+                    <button type="button" class="gw-brand-btn" data-nav="overview" aria-label="返回监控总览">
+                        <span class="gw-brand-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/>
+                                <circle cx="12" cy="12" r="2.5" fill="currentColor"/>
+                            </svg>
+                        </span>
+                        <span class="gw-brand-text">
+                            <span class="gw-brand-row">
+                                <strong class="gw-brand-name">InfraGW</strong>
+                                <span class="gw-theme-badge" id="gw-theme-badge">Porcelain Cloud</span>
+                            </span>
+                            <span class="gw-brand-sub" id="gw-brand-sub">云原生网关控制平面</span>
+                        </span>
+                    </button>
+
+                    <span class="gw-v-divider" aria-hidden="true"></span>
+
+                    <div class="gw-dataplane-pill" id="gw-dataplane-pill" title="当前受控数据面节点地址">
+                        <span class="gw-live-dot" id="gw-live-dot"></span>
+                        <span class="mono gw-dataplane-url" id="gw-dataplane-url" th:text="${gatewayBaseUrl}">http://127.0.0.1:19080</span>
+                    </div>
+                </div>
+
+                <!-- Bento 模式下位于中央的灵动岛导航；Porcelain 模式下退居第二层 -->
+                <nav class="gw-nav gw-nav-dock" id="gw-dock-nav" aria-label="网关模块快捷导航"></nav>
+
+                <!-- 右侧全局操作区：一键主题切换 + ⌘K + 沙箱调试 + 发布配置 -->
+                <div class="gw-header-actions">
+                    <div class="gw-theme-switcher" role="group" aria-label="切换控制台视觉主题">
+                        <button type="button" class="gw-theme-opt" data-theme-choice="porcelain" aria-pressed="true" title="方案 A：Cloudflare / Stripe 现代瓷白清爽风">
+                            <span class="gw-theme-dot gw-theme-dot-porcelain"></span>
+                            <span>瓷白</span>
+                        </button>
+                        <button type="button" class="gw-theme-opt" data-theme-choice="bento" aria-pressed="false" title="方案 B：Apple / Bento 网格轻玻璃风">
+                            <span class="gw-theme-dot gw-theme-dot-bento"></span>
+                            <span>Bento</span>
+                        </button>
+                    </div>
+
+                    <button type="button" class="gw-btn gw-btn-search" id="gw-quick-search-btn" title="快速检索 (⌘K)">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                        <span class="gw-porcelain-only gw-hide-sm">快速检索...</span>
+                        <kbd class="mono gw-kbd">⌘K</kbd>
+                    </button>
+
+                    <button type="button" class="gw-btn gw-btn-debug gw-porcelain-only gw-hide-md" id="gw-quick-debug-btn">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                        <span>沙箱调试</span>
+                    </button>
+
+                    <button type="button" class="gw-btn gw-btn-primary" id="gw-publish-btn">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                        <span>发布<span class="gw-porcelain-only">配置</span></span>
+                        <span class="gw-pending-badge mono" id="gw-pending-count" hidden>0</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Porcelain 专属第二层横向功能导航条（Bento 模式下自动隐藏，由上方灵动岛承担导航） -->
+        <div class="gw-header-secondary" id="gw-header-secondary">
+            <div class="gw-header-inner gw-subnav-inner">
+                <nav class="gw-nav" id="gw-top-nav" aria-label="网关功能模块"></nav>
+                <div class="gw-rev-meta">
+                    <span class="gw-muted">数据面同步</span>
+                    <span class="gw-pill gw-pill-slate mono" id="gw-rev-pill">rev #0</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主工作区画布 -->
+    <main class="gw-main" id="gw-app-main" aria-live="polite">
+        <div class="gw-loading-shell">
+            <div class="gw-spinner"></div>
+            <p class="gw-muted">正在加载网关控制台数据...</p>
+        </div>
+    </main>
+
+    <!-- 全局右侧滑出抽屉 -->
+    <div class="gw-overlay" id="gw-drawer-overlay" aria-hidden="true">
+        <div class="gw-drawer" role="dialog" aria-modal="true" aria-labelledby="gw-drawer-title">
+            <div class="gw-panel-head">
+                <div class="gw-min-w-0">
+                    <h2 id="gw-drawer-title" class="gw-panel-title">配置面板</h2>
+                    <p id="gw-drawer-sub" class="gw-panel-sub"></p>
+                </div>
+                <button type="button" class="gw-btn gw-btn-icon" id="gw-drawer-close" aria-label="关闭抽屉">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="gw-panel-body" id="gw-drawer-body"></div>
+            <div class="gw-panel-foot" id="gw-drawer-footer"></div>
+        </div>
+    </div>
+
+    <!-- 全局居中模态框 -->
+    <div class="gw-modal-overlay" id="gw-modal-overlay" aria-hidden="true">
+        <div class="gw-modal" role="dialog" aria-modal="true" aria-labelledby="gw-modal-title">
+            <div class="gw-panel-head">
+                <div class="gw-min-w-0">
+                    <h2 id="gw-modal-title" class="gw-panel-title">操作确认</h2>
+                    <p id="gw-modal-sub" class="gw-panel-sub"></p>
+                </div>
+                <button type="button" class="gw-btn gw-btn-icon" id="gw-modal-close" aria-label="关闭弹窗">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="gw-panel-body" id="gw-modal-body"></div>
+            <div class="gw-panel-foot" id="gw-modal-footer"></div>
+        </div>
+    </div>
+
+    <!-- 轻提示 Toast 栈 -->
+    <div class="gw-toast-stack" id="gw-toast-stack" role="status" aria-live="polite"></div>
+
+    <script th:src="@{/gateway-admin/gateway-shell.js(v=${#dates.createNow().time})}"></script>
+    <script th:src="@{/gateway-admin/gateway-views-core.js(v=${#dates.createNow().time})}"></script>
+    <script th:src="@{/gateway-admin/gateway-views-gov.js(v=${#dates.createNow().time})}"></script>
+</body>
+</html>

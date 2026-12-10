@@ -1,0 +1,246 @@
+/* =====================================================================
+ * 方案 A：Cloudflare / Stripe 现代瓷白清爽风（Porcelain Cloud）
+ * ===================================================================== */
+
+html[data-theme="porcelain"] {
+    --gw-canvas: #f5f7fb;
+    --gw-canvas-subtle: #eef2f8;
+    --gw-surface: #ffffff;
+    --gw-surface-soft: #fafbfe;
+    --gw-border: #e4e9f2;
+    --gw-border-strong: #cfd8e8;
+    --gw-ink: #0f172a;
+    --gw-ink-2: #334155;
+    --gw-muted: #64748b;
+    --gw-faint: #94a3b8;
+    --gw-primary: #4f46e5;
+    --gw-primary-soft: #eef2ff;
+    --gw-primary-border: #c7d2fe;
+    --gw-radius-card: 14px;
+    --gw-radius-well: 10px;
+    --gw-radius-btn: 9px;
+    --gw-radius-input: 9px;
+    --gw-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px -6px rgba(15, 23, 42, 0.06);
+    --gw-shadow-hover: 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 16px 36px -12px rgba(15, 23, 42, 0.09);
+}
+
+html[data-theme="porcelain"] body {
+    background-color: var(--gw-canvas);
+    background-image:
+        radial-gradient(920px 380px at 14% -4%, rgba(79, 70, 229, 0.065), transparent 65%),
+        radial-gradient(760px 340px at 88% 0%, rgba(14, 165, 233, 0.055), transparent 60%);
+}
+
+/* 双层通透磨砂顶栏 */
+html[data-theme="porcelain"] .gw-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--gw-border);
+}
+
+html[data-theme="porcelain"] .gw-header-inner {
+    max-width: var(--gw-max-width);
+    margin: 0 auto;
+    padding: 0 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+html[data-theme="porcelain"] .gw-header-primary .gw-header-inner {
+    height: 60px;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+html[data-theme="porcelain"] .gw-header-secondary {
+    border-top: 1px solid rgba(228, 233, 242, 0.75);
+    background: rgba(255, 255, 255, 0.72);
+}
+
+html[data-theme="porcelain"] .gw-subnav-inner {
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
+html[data-theme="porcelain"] .gw-brand-cluster {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+html[data-theme="porcelain"] .gw-brand-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    border: none;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+}
+
+html[data-theme="porcelain"] .gw-brand-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    background: linear-gradient(135deg, #4f46e5 0%, #0284c7 100%);
+    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
+    flex-shrink: 0;
+}
+
+html[data-theme="porcelain"] .gw-brand-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+html[data-theme="porcelain"] .gw-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+html[data-theme="porcelain"] .gw-brand-name {
+    font-size: 15px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    color: var(--gw-ink);
+    white-space: nowrap;
+}
+
+html[data-theme="porcelain"] .gw-theme-badge {
+    padding: 1px 8px;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: var(--gw-primary-soft);
+    color: var(--gw-primary);
+    border: 1px solid var(--gw-primary-border);
+}
+
+html[data-theme="porcelain"] .gw-brand-sub {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--gw-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+html[data-theme="porcelain"] .gw-v-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--gw-border);
+    flex-shrink: 0;
+}
+
+html[data-theme="porcelain"] .gw-dataplane-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: rgba(238, 242, 248, 0.85);
+    border: 1px solid var(--gw-border);
+    font-size: 12px;
+    color: var(--gw-ink-2);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+html[data-theme="porcelain"] .gw-dataplane-url {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+html[data-theme="porcelain"] .gw-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+html[data-theme="porcelain"] .gw-btn-search {
+    color: #64748b;
+}
+
+html[data-theme="porcelain"] .gw-btn-search:hover:not(:disabled) {
+    color: #0f172a;
+}
+
+html[data-theme="porcelain"] .gw-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+html[data-theme="porcelain"] .gw-nav::-webkit-scrollbar {
+    display: none;
+}
+
+html[data-theme="porcelain"] .gw-nav.gw-nav-dock {
+    display: none;
+}
+
+html[data-theme="porcelain"] .gw-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--gw-muted);
+    border: 1px solid transparent;
+    background: transparent;
+    white-space: nowrap;
+    transition: all 150ms ease;
+}
+
+html[data-theme="porcelain"] .gw-tab:hover {
+    color: var(--gw-ink);
+    background: var(--gw-canvas-subtle);
+}
+
+html[data-theme="porcelain"] .gw-tab.active {
+    color: var(--gw-primary);
+    background: var(--gw-primary-soft);
+    border-color: var(--gw-primary-border);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(79, 70, 229, 0.08);
+}
+
+html[data-theme="porcelain"] .gw-rev-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+
+@media (max-width: 1120px) {
+    html[data-theme="porcelain"] .gw-brand-sub,
+    html[data-theme="porcelain"] .gw-v-divider,
+    html[data-theme="porcelain"] .gw-dataplane-pill,
+    html[data-theme="porcelain"] .gw-rev-meta {
+        display: none;
+    }
+}
